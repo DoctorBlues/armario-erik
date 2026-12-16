@@ -113,21 +113,14 @@ export function PieceStudioModal({
     setCroppedArea(pixels);
   }, []);
 
-  if (!piece || !draft) return null;
+  // Live impact preview & matching pieces (must run unconditionally before early return!)
+  const previewPieces = useMemo(
+    () => (draft ? pieces.map((p) => (p.id === draft.id ? draft : p)) : pieces),
+    [pieces, draft]
+  );
 
-  const activePhotoSrc = localSrc || photoUrls[piece.id] || null;
-  const isContain =
-    draft.fit_mode === "contain" ||
-    (draft.fit_mode === "auto" && /^[SA]/.test(draft.id));
-
-  // Live impact preview with current draft!
-  const previewPieces = pieces.map((p) => (p.id === draft.id ? draft : p));
-  const livePairings = countPairingsFor(previewPieces, draft);
-  const liveMoire = isMoirePiece(draft);
-  const liveTopVideo = isTopVideoPiece(draft);
-
-  // Matching pieces ("Combina bem com")
   const matches = useMemo(() => {
+    if (!draft) return [];
     if (isTop(draft)) {
       return previewPieces
         .filter((b) => isBottom(b) && b.decisao !== "Doar")
@@ -140,6 +133,17 @@ export function PieceStudioModal({
     }
     return [];
   }, [draft, previewPieces]);
+
+  if (!piece || !draft) return null;
+
+  const activePhotoSrc = localSrc || photoUrls[piece.id] || null;
+  const isContain =
+    draft.fit_mode === "contain" ||
+    (draft.fit_mode === "auto" && /^[SA]/.test(draft.id));
+
+  const livePairings = countPairingsFor(previewPieces, draft);
+  const liveMoire = isMoirePiece(draft);
+  const liveTopVideo = isTopVideoPiece(draft);
 
   async function commitPatch(patch: Partial<Piece>, msg = "Salvo na nuvem") {
     const updated = { ...draft!, ...patch };

@@ -166,15 +166,14 @@ export function WeekPackView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-2xl sm:text-3xl font-semibold">Semana &amp; Mala</h2>
-          <p className="text-xs sm:text-sm text-[var(--ink-2)]">
-            Planeje os 7 dias sem repetir camisas ou monte uma mala cápsula enxuta para viagens.
-          </p>
-        </div>
+      <div>
+        <h2 className="font-serif text-2xl sm:text-3xl font-semibold">Semana &amp; Mala</h2>
+        <p className="text-xs sm:text-sm text-[var(--ink-2)]">
+          Planeje os 7 dias sem repetir camisas ou monte uma mala cápsula enxuta para viagens.
+        </p>
+      </div>
 
-        <div className="inline-flex bg-[var(--surface-2)] p-1 rounded-xl gap-1">
+      <div className="relative z-10 inline-flex bg-[var(--surface-2)] p-1 rounded-xl gap-1">
           <button
             type="button"
             onClick={() => setSubtab("week")}
@@ -196,10 +195,9 @@ export function WeekPackView({
                 : "text-[var(--ink-2)]"
             }`}
           >
-            <Briefcase className="w-3.5 h-3.5" />
-            <span>Mala de Viagem</span>
+            <Briefcase className="w-3.5 h-3.5 pointer-events-none" />
+            <span className="pointer-events-none">Mala de Viagem</span>
           </button>
-        </div>
       </div>
 
       {subtab === "week" ? (

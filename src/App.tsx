@@ -56,6 +56,10 @@ export function App() {
 
   // UI state
   const [activeTab, setActiveTab] = useState<TabKey>("hoje");
+  const switchTab = useCallback((tab: TabKey) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }, []);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [newPieceOpen, setNewPieceOpen] = useState(false);
   const [newPiecePrefill, setNewPiecePrefill] = useState<NewPiecePrefill | null>(null);
@@ -456,7 +460,7 @@ export function App() {
     <>
       <AppShell
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={switchTab}
         laundryCount={laundryCount}
         piecesCount={pieces.length}
         combosCount={combosCount}

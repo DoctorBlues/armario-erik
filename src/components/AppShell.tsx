@@ -89,16 +89,16 @@ export function AppShell({
           <div className="flex items-center justify-between gap-3 py-3">
             <div className="flex items-center gap-3">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 whitespace-nowrap">
                   <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--accent)]">
-                    Pelotas, RS
+                    Pelotas
                   </span>
                   <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--ok)]">
                     <CloudCheck className="w-3 h-3" />
-                    Nuvem ativa
+                    Nuvem
                   </span>
                 </div>
-                <h1 className="font-serif text-xl sm:text-2xl font-semibold leading-none mt-0.5 text-[var(--ink)]">
+                <h1 className="font-serif text-lg sm:text-2xl font-semibold leading-none mt-0.5 text-[var(--ink)] whitespace-nowrap">
                   Armário do Erik
                 </h1>
               </div>
@@ -121,9 +121,9 @@ export function AppShell({
               <button
                 type="button"
                 onClick={onOpenNewPiece}
-                className="h-9 px-3 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:brightness-110 transition cursor-pointer"
+                className="h-9 px-3 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:brightness-110 transition cursor-pointer"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4 shrink-0" />
                 <span>Nova peça</span>
               </button>
 

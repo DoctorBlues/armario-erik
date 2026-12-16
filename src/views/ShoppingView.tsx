@@ -88,15 +88,14 @@ export function ShoppingView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-2xl sm:text-3xl font-semibold">Compras &amp; Triagem</h2>
-          <p className="text-xs sm:text-sm text-[var(--ink-2)]">
-            Simule compras antes de passar no caixa, compare os 4 jeans escuros e resolva pendências do armário.
-          </p>
-        </div>
+      <div>
+        <h2 className="font-serif text-2xl sm:text-3xl font-semibold">Compras &amp; Triagem</h2>
+        <p className="text-xs sm:text-sm text-[var(--ink-2)]">
+          Simule compras antes de passar no caixa, compare os 4 jeans escuros e resolva pendências do armário.
+        </p>
+      </div>
 
-        <div className="inline-flex bg-[var(--surface-2)] p-1 rounded-xl gap-1">
+      <div className="relative z-10 inline-flex bg-[var(--surface-2)] p-1 rounded-xl gap-1">
           {[
             { key: "store" as const, label: "Loja & Prioridades", icon: ShoppingCart },
             { key: "triage" as const, label: "Triagem & Jeans", icon: Sparkles },
@@ -112,11 +111,10 @@ export function ShoppingView({
                   : "text-[var(--ink-2)]"
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
+              <Icon className="w-3.5 h-3.5 pointer-events-none" />
+              <span className="pointer-events-none">{label}</span>
             </button>
           ))}
-        </div>
       </div>
 
       {subtab === "store" && (
