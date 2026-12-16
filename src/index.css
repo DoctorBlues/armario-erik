@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f6f3ec;
+  --surface-1: #fbf9f4;
+  --surface-2: #efeae0;
+  --surface-3: #e6dfd1;
+  --ink: #171a16;
+  --ink-2: #575b52;
+  --ink-3: #7c8077;
+  --line: rgba(23, 26, 22, 0.09);
+  --line-strong: rgba(23, 26, 22, 0.17);
+  --swatch-ring: rgba(23, 26, 22, 0.22);
+
+  --accent: #274438;
+  --accent-soft: rgba(39, 68, 56, 0.10);
+  --accent-ink: #ffffff;
+  --wine: #722032;
+  --ok: #1d6f42;
+  --ok-soft: rgba(29, 111, 66, 0.11);
+  --warn: #945b0d;
+  --warn-soft: rgba(148, 91, 13, 0.12);
+  --bad: #b42e26;
+  --bad-soft: rgba(180, 46, 38, 0.11);
+  --shadow-card: 0 1px 2px rgba(23, 26, 22, 0.04), 0 6px 20px rgba(23, 26, 22, 0.04);
+  --shadow-float: 0 14px 40px rgba(23, 26, 22, 0.14);
+
+  --font-serif: "Newsreader", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0f110f;
+  --surface-1: #181b18;
+  --surface-2: #222622;
+  --surface-3: #2b302b;
+  --ink: #f0ede6;
+  --ink-2: #a9ada3;
+  --ink-3: #7d8178;
+  --line: rgba(240, 237, 230, 0.09);
+  --line-strong: rgba(240, 237, 230, 0.19);
+  --swatch-ring: rgba(240, 237, 230, 0.30);
+
+  --accent: #85b39e;
+  --accent-soft: rgba(133, 179, 158, 0.14);
+  --accent-ink: #0d1410;
+  --wine: #d47084;
+  --ok: #5bc786;
+  --ok-soft: rgba(91, 199, 134, 0.14);
+  --warn: #ebb254;
+  --warn-soft: rgba(235, 178, 84, 0.14);
+  --bad: #f27971;
+  --bad-soft: rgba(242, 121, 113, 0.14);
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.25);
+  --shadow-float: 0 16px 44px rgba(0, 0, 0, 0.45);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-serif {
+  font-family: var(--font-serif);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-card {
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+}
+
+.studio-mat {
+  background: radial-gradient(circle at 50% 45%, var(--surface-1) 0%, var(--surface-2) 100%);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

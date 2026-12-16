@@ -1,0 +1,319 @@
+import { useState } from "react";
+import {
+  CalendarDays,
+  CloudCheck,
+  Download,
+  FileSpreadsheet,
+  KeyRound,
+  Layers,
+  LayoutGrid,
+  LogOut,
+  Moon,
+  Plus,
+  ShoppingBag,
+  Sun,
+  Tag,
+  X,
+} from "lucide-react";
+import { supabase } from "../lib/supabase";
+import { exportCatalogCsv, exportFullJsonBackup, exportShoesCsv } from "../lib/csvExport";
+import type { Look, Piece, TabKey, UserState, WearEntry } from "../lib/types";
+
+interface AppShellProps {
+  activeTab: TabKey;
+  onTabChange: (tab: TabKey) => void;
+  laundryCount: number;
+  piecesCount: number;
+  combosCount: number;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
+  onOpenNewPiece: () => void;
+  pieces: Piece[];
+  looks: Look[];
+  history: WearEntry[];
+  userState: UserState;
+  onNotify: (msg: string) => void;
+  children: React.ReactNode;
+}
+
+const NAV_ITEMS: { key: TabKey; label: string; short: string; icon: typeof Sun }[] = [
+  { key: "hoje", label: "Hoje", short: "Hoje", icon: Sun },
+  { key: "montar", label: "Montador", short: "Montar", icon: Layers },
+  { key: "semana", label: "Semana & Mala", short: "Semana", icon: CalendarDays },
+  { key: "cesto", label: "Cesto & Uso", short: "Cesto", icon: ShoppingBag },
+  { key: "acervo", label: "Acervo", short: "Acervo", icon: LayoutGrid },
+  { key: "compras", label: "Compras", short: "Loja", icon: Tag },
+];
+
+export function AppShell({
+  activeTab,
+  onTabChange,
+  laundryCount,
+  piecesCount,
+  combosCount,
+  theme,
+  onToggleTheme,
+  onOpenNewPiece,
+  pieces,
+  looks,
+  history,
+  userState,
+  onNotify,
+  children,
+}: AppShellProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [savingPw, setSavingPw] = useState(false);
+
+  async function handleChangePassword() {
+    if (newPassword.trim().length < 6) {
+      onNotify("A senha precisa ter pelo menos 6 caracteres.");
+      return;
+    }
+    setSavingPw(true);
+    const { error } = await supabase.auth.updateUser({ password: newPassword.trim() });
+    setSavingPw(false);
+    if (error) {
+      onNotify("Erro ao atualizar senha: " + error.message);
+    } else {
+      setNewPassword("");
+      onNotify("Senha atualizada com sucesso!");
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {/* Sticky Topbar */}
+      <header className="sticky top-0 z-40 bg-[var(--surface-1)]/95 backdrop-blur-md border-b border-[var(--line)]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="flex items-center justify-between gap-3 py-3">
+            <div className="flex items-center gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--accent)]">
+                    Pelotas, RS
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--ok)]">
+                    <CloudCheck className="w-3 h-3" />
+                    Nuvem ativa
+                  </span>
+                </div>
+                <h1 className="font-serif text-xl sm:text-2xl font-semibold leading-none mt-0.5 text-[var(--ink)]">
+                  Armário do Erik
+                </h1>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="hidden lg:flex items-center gap-2 text-xs text-[var(--ink-2)] bg-[var(--surface-2)] px-3 py-1.5 rounded-full tabular-nums">
+                <span>
+                  <strong className="text-[var(--ink)]">{piecesCount}</strong> peças
+                </span>
+                <span className="opacity-40">·</span>
+                <span>
+                  <strong className="text-[var(--ink)]">
+                    {combosCount.toLocaleString("pt-BR")}
+                  </strong>{" "}
+                  combinações
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenNewPiece}
+                className="h-9 px-3 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:brightness-110 transition cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nova peça</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label="Alternar tema"
+                className="w-9 h-9 rounded-full border border-[var(--line)] bg-[var(--surface-1)] text-[var(--ink)] flex items-center justify-center hover:bg-[var(--surface-2)] transition cursor-pointer"
+              >
+                {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Exportar dados e conta"
+                className="h-9 px-3 rounded-full border border-[var(--line)] bg-[var(--surface-1)] text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--surface-2)] transition cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Dados &amp; Conta</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Desktop Navigation Tabs */}
+          <nav className="hidden md:flex items-center gap-1 -mb-px overflow-x-auto no-scrollbar">
+            {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+              const active = activeTab === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => onTabChange(key)}
+                  className={`px-3.5 py-2.5 text-sm font-semibold border-b-2 inline-flex items-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                    active
+                      ? "border-[var(--accent)] text-[var(--accent)]"
+                      : "border-transparent text-[var(--ink-2)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{label}</span>
+                  {key === "cesto" && laundryCount > 0 && (
+                    <span className="px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-[var(--wine)] text-white tabular-nums">
+                      {laundryCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-24 md:pb-12">
+        {children}
+      </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Navegação mobile"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--surface-1)]/95 backdrop-blur-md border-t border-[var(--line)] grid grid-cols-6 px-1 pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))]"
+      >
+        {NAV_ITEMS.map(({ key, short, icon: Icon }) => {
+          const active = activeTab === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => onTabChange(key)}
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg text-[10px] font-semibold transition cursor-pointer ${
+                active
+                  ? "text-[var(--accent)] bg-[var(--surface-2)]"
+                  : "text-[var(--ink-2)]"
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{short}</span>
+              {key === "cesto" && laundryCount > 0 && (
+                <span className="absolute top-0.5 right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--wine)] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {laundryCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Account & Export Drawer Modal */}
+      {settingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div
+            className="studio-card w-full max-w-md p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-serif text-xl font-semibold">Dados &amp; Conta</h2>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="w-8 h-8 rounded-full hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)]">
+                Exportar para sua pasta do Drive (Formatos abertos)
+              </p>
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportCatalogCsv(pieces);
+                    onNotify("catalogo.csv exportado!");
+                  }}
+                  className="h-10 px-3.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-sm font-semibold flex items-center gap-2.5 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Baixar catalogo.csv (Roupas)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportShoesCsv(pieces);
+                    onNotify("calcados.csv exportado!");
+                  }}
+                  className="h-10 px-3.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-sm font-semibold flex items-center gap-2.5 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Baixar calcados.csv (Calçados)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportFullJsonBackup(pieces, looks, history, userState);
+                    onNotify("Backup JSON completo baixado!");
+                  }}
+                  className="h-10 px-3.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-sm font-semibold flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Baixar Backup Completo (.json)</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--line)] space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)]">
+                Alterar senha de acesso
+              </p>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <KeyRound className="w-4 h-4 text-[var(--ink-3)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Nova senha (mín. 6 caracteres)"
+                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-sm"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={savingPw}
+                  onClick={handleChangePassword}
+                  className="h-10 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-sm font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {savingPw ? "Salvando…" : "Atualizar"}
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--line)] flex justify-between items-center">
+              <span className="text-xs text-[var(--ink-2)]">erikricardo101234@gmail.com</span>
+              <button
+                type="button"
+                onClick={() => supabase.auth.signOut()}
+                className="h-9 px-3 rounded-xl bg-[var(--bad-soft)] text-[var(--bad)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sair</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
