@@ -244,8 +244,8 @@ export function WardrobeView({
           )}
 
           <div className="studio-card p-3.5 space-y-2.5">
-            <div className="flex flex-wrap gap-2">
-              <div className="relative flex-1 min-w-[200px]">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+              <div className="relative col-span-2 sm:flex-1 sm:min-w-[220px]">
                 <Search className="w-4 h-4 text-[var(--ink-3)] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="search"
@@ -258,7 +258,7 @@ export function WardrobeView({
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="h-9 px-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-xs font-semibold"
+                className="w-full sm:w-auto h-9 px-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-xs font-semibold"
               >
                 <option value="all">Decisão: Todas</option>
                 <option value="Manter">Somente Manter</option>
@@ -269,7 +269,7 @@ export function WardrobeView({
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-                className="h-9 px-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-xs font-semibold"
+                className="w-full sm:w-auto h-9 px-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-xs font-semibold"
               >
                 <option value="id">Ordenar: ID</option>
                 <option value="combos">Mais combinações</option>
