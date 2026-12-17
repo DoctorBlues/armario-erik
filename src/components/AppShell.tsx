@@ -31,6 +31,10 @@ interface AppShellProps {
   combosCount: number;
   theme: "light" | "dark";
   isOnline: boolean;
+  userEmail?: string;
+  pendingSyncCount: number;
+  syncingPending: boolean;
+  onSyncPending: () => void;
   offlineCacheStatus: { cached: number; total: number; bytes: number; syncing: boolean };
   onResyncOfflineCache: () => void;
   onClearOfflineCache: () => void;
@@ -61,6 +65,10 @@ export function AppShell({
   combosCount,
   theme,
   isOnline,
+  userEmail,
+  pendingSyncCount,
+  syncingPending,
+  onSyncPending,
   offlineCacheStatus,
   onResyncOfflineCache,
   onClearOfflineCache,
@@ -238,7 +246,7 @@ export function AppShell({
           onClick={() => setSettingsOpen(false)}
         >
           <div
-            className="studio-card w-full max-w-md p-6 space-y-5"
+            className="studio-card w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -291,6 +299,42 @@ export function AppShell({
                   <span>Baixar Backup Completo (.json)</span>
                 </button>
               </div>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)] inline-flex items-center gap-1.5">
+                  <CloudCheck className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>Sincronização offline</span>
+                </p>
+                <span
+                  className={`text-xs font-mono font-semibold tabular-nums ${
+                    pendingSyncCount > 0 ? "text-[var(--warn)]" : "text-[var(--ok)]"
+                  }`}
+                >
+                  {pendingSyncCount === 0
+                    ? "0 pendentes"
+                    : pendingSyncCount === 1
+                      ? "1 pendente"
+                      : `${pendingSyncCount} pendentes`}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-2)]">
+                {pendingSyncCount > 0
+                  ? "Há alterações salvas no aparelho aguardando envio para a nuvem."
+                  : "Todas as suas alterações estão sincronizadas com a nuvem."}
+              </p>
+              {pendingSyncCount > 0 && (
+                <button
+                  type="button"
+                  disabled={!isOnline || syncingPending}
+                  onClick={onSyncPending}
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingPending ? "animate-spin" : ""}`} />
+                  <span>{syncingPending ? "Enviando…" : "Sincronizar agora"}</span>
+                </button>
+              )}
             </div>
 
             <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
@@ -355,7 +399,9 @@ export function AppShell({
             </div>
 
             <div className="pt-4 border-t border-[var(--line)] flex justify-between items-center">
-              <span className="text-xs text-[var(--ink-2)]">erikricardo101234@gmail.com</span>
+              <span className="text-xs text-[var(--ink-2)] truncate">
+                {userEmail || "Conta conectada"}
+              </span>
               <button
                 type="button"
                 onClick={() => supabase.auth.signOut()}

@@ -3,7 +3,7 @@ import { Lock, Mail, Shirt } from "lucide-react";
 import { supabase } from "../lib/supabase";
 
 export function LoginScreen() {
-  const [email, setEmail] = useState("erikricardo101234@gmail.com");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +53,8 @@ export function LoginScreen() {
               <input
                 type="email"
                 required
+                autoComplete="email"
+                autoFocus
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-sm text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
@@ -70,11 +72,11 @@ export function LoginScreen() {
               <input
                 type="password"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-sm text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
                 placeholder="Digite sua senha"
-                autoFocus
               />
             </div>
           </div>

@@ -51,7 +51,7 @@ interface PieceStudioModalProps {
   photoUrls: Record<string, string>;
   onClose: () => void;
   onSelectPiece: (id: string) => void;
-  onSavePiece: (id: string, patch: Partial<Piece>) => Promise<void>;
+  onSavePiece: (id: string, patch: Partial<Piece>) => Promise<{ ok: boolean; queued?: boolean } | void>;
   onUploadPhoto: (id: string, blob: Blob, fitMode?: FitMode) => Promise<void>;
   onUseInBuilder: (id: string, asLayer?: boolean) => void;
   onUseAsAnchorToday: (id: string) => void;
@@ -162,12 +162,18 @@ export function PieceStudioModal({
   const liveTopVideo = isTopVideoPiece(draft);
 
   async function commitPatch(patch: Partial<Piece>, msg = "Salvo na nuvem") {
-    const updated = { ...draft!, ...patch };
+    const prevDraft = draft!;
+    const updated = { ...prevDraft, ...patch };
     setDraft(updated);
     setSavingMeta(true);
     try {
-      await onSavePiece(piece!.id, patch);
-      setSavedLabel(msg);
+      const res = await onSavePiece(piece!.id, patch);
+      if (res && !res.ok) {
+        setDraft(prevDraft);
+        setSavedLabel("");
+        return;
+      }
+      setSavedLabel(res?.queued ? "Salvo offline" : msg);
       setTimeout(() => setSavedLabel(""), 2200);
     } finally {
       setSavingMeta(false);

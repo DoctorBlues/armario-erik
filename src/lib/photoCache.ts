@@ -1,9 +1,10 @@
 import type { Look, Piece, UserState, WearEntry } from "./types";
 
 const DB_NAME = "armario-erik-offline-v1";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_PHOTOS = "photos";
 const STORE_SNAPSHOTS = "snapshots";
+const STORE_PENDING = "pending_mutations";
 
 interface CachedPhotoRecord {
   id: string;
@@ -19,6 +20,29 @@ export interface OfflineSnapshot {
   history: WearEntry[];
   userState: UserState;
   savedAt: number;
+}
+
+export type PendingTable = "pieces" | "looks" | "wear_history" | "user_state";
+export type PendingOperation = "insert" | "upsert" | "update" | "delete";
+
+export interface PendingFilter {
+  col: string;
+  op: "eq" | "in";
+  val: string | number | boolean | string[];
+}
+
+export interface PendingMutationInput {
+  uid: string;
+  table: PendingTable;
+  operation: PendingOperation;
+  filters?: PendingFilter[];
+  data?: Record<string, unknown>;
+  onConflict?: string;
+}
+
+export interface PendingMutation extends PendingMutationInput {
+  seq: number;
+  createdAt: number;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -39,9 +63,26 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
         db.createObjectStore(STORE_SNAPSHOTS, { keyPath: "uid" });
       }
+      if (!db.objectStoreNames.contains(STORE_PENDING)) {
+        const store = db.createObjectStore(STORE_PENDING, {
+          keyPath: "seq",
+          autoIncrement: true,
+        });
+        store.createIndex("by_uid", "uid", { unique: false });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
   });
   return dbPromise;
 }
@@ -78,6 +119,71 @@ export async function saveOfflineSnapshot(snapshot: OfflineSnapshot): Promise<vo
     // Non-fatal in private browsing / quota exceeded
   }
 }
+
+// --- Offline Pending Mutation Queue ---
+
+export async function enqueuePendingMutations(items: PendingMutationInput[]): Promise<number> {
+  if (items.length === 0) return 0;
+  const uid = items[0].uid;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_PENDING, "readwrite");
+    const store = tx.objectStore(STORE_PENDING);
+    const now = Date.now();
+    for (const item of items) {
+      store.add({
+        uid: item.uid,
+        table: item.table,
+        operation: item.operation,
+        ...(item.filters ? { filters: item.filters } : {}),
+        ...(item.data ? { data: item.data } : {}),
+        ...(item.onConflict ? { onConflict: item.onConflict } : {}),
+        createdAt: now,
+      });
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  return countPendingMutations(uid);
+}
+
+export async function listPendingMutations(uid: string): Promise<PendingMutation[]> {
+  try {
+    const db = await openDb();
+    return await new Promise<PendingMutation[]>((resolve) => {
+      const tx = db.transaction(STORE_PENDING, "readonly");
+      const store = tx.objectStore(STORE_PENDING);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const all = (req.result as PendingMutation[]) || [];
+        const filtered = all
+          .filter((m) => m.uid === uid)
+          .sort((a, b) => a.seq - b.seq);
+        resolve(filtered);
+      };
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function countPendingMutations(uid: string): Promise<number> {
+  const list = await listPendingMutations(uid);
+  return list.length;
+}
+
+export async function removePendingMutation(seq: number): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_PENDING, "readwrite");
+    tx.objectStore(STORE_PENDING).delete(seq);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// --- Photo Cache ---
 
 export async function hydrateCachedPhotos(pieces: Piece[]): Promise<{
   urls: Record<string, string>;

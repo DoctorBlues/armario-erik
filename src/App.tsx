@@ -8,14 +8,24 @@ import type { SaveLookDraft } from "./components/SaveLookModal";
 import { renderEditorialLookCard } from "./lib/cardExport";
 import { countValidCombinations, maxWearsBeforeWash, PERFIL } from "./lib/engine";
 import {
+  executeMutationsWithQueue,
+  flushPendingMutations,
+  generateUuid,
+  isNetworkFailure,
+  type MutationResult,
+} from "./lib/offlineSync";
+import {
   clearOfflinePhotoCache,
+  countPendingMutations,
   downloadAndCachePhotos,
+  enqueuePendingMutations,
   getPhotoCacheStats,
   hydrateCachedPhotos,
   loadOfflineSnapshot,
   photoCacheKey,
   putCachedPhoto,
   saveOfflineSnapshot,
+  type PendingMutationInput,
 } from "./lib/photoCache";
 import { fetchSignedPhotoMap, PHOTO_BUCKET, supabase } from "./lib/supabase";
 import {
@@ -86,6 +96,20 @@ interface ToastPayload {
   action?: { label: string; onClick: () => void };
 }
 
+function buildUserStateRow(uid: string, st: UserState): Record<string, unknown> {
+  return {
+    user_id: uid,
+    theme: st.theme,
+    favorites: st.favorites,
+    week_config: st.week_config,
+    triage_done: st.triage_done,
+    bought: st.bought,
+    pack_checked: st.pack_checked,
+    wear_since_wash: st.wear_since_wash,
+    updated_at: new Date().toISOString(),
+  };
+}
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -99,12 +123,25 @@ export function App() {
   const [userState, setUserState] = useState<UserState>(EMPTY_STATE);
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
   const [dataLoading, setDataLoading] = useState(false);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [syncingPending, setSyncingPending] = useState(false);
   const [offlineCacheStatus, setOfflineCacheStatus] = useState({
     cached: 0,
     total: 0,
     bytes: 0,
     syncing: false,
   });
+
+  // Always-fresh refs for rollbacks, offline snapshots and multi-step writes
+  const piecesRef = useRef<Piece[]>([]);
+  const looksRef = useRef<Look[]>([]);
+  const historyRef = useRef<WearEntry[]>([]);
+  const userStateRef = useRef<UserState>(EMPTY_STATE);
+
+  piecesRef.current = pieces;
+  looksRef.current = looks;
+  historyRef.current = history;
+  userStateRef.current = userState;
 
   const signedAtRef = useRef(0);
   const objectUrlsRef = useRef<Record<string, string>>({});
@@ -146,8 +183,33 @@ export function App() {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       toastTimerRef.current = window.setTimeout(
         () => setToast(null),
-        undo || action ? 6500 : 2800
+        undo || action ? 6500 : 3200
       );
+    },
+    []
+  );
+
+  // Immediately persist an up-to-date local snapshot (avoids losing edits on instant reload)
+  const persistSnapshotNow = useCallback(
+    async (
+      uid: string,
+      overrides?: {
+        pieces?: Piece[];
+        looks?: Look[];
+        history?: WearEntry[];
+        userState?: UserState;
+      }
+    ) => {
+      const nextPieces = overrides?.pieces ?? piecesRef.current;
+      if (nextPieces.length === 0) return;
+      await saveOfflineSnapshot({
+        uid,
+        pieces: nextPieces,
+        looks: overrides?.looks ?? looksRef.current,
+        history: overrides?.history ?? historyRef.current,
+        userState: overrides?.userState ?? userStateRef.current,
+        savedAt: Date.now(),
+      });
     },
     []
   );
@@ -166,18 +228,6 @@ export function App() {
       }
     });
     setPhotoUrls((prev) => ({ ...prev, ...updates }));
-  }, []);
-
-  // Online / Offline listener
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
-    return () => {
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
-    };
   }, []);
 
   // Auth listener
@@ -218,7 +268,6 @@ export function App() {
 
       const signed = await fetchSignedPhotoMap(toFetch);
       signedAtRef.current = signed.signedAt;
-      // Show remote signed URLs immediately for any pieces not yet in IndexedDB
       const immediateFallbacks: Record<string, string> = {};
       toFetch.forEach((p) => {
         if (!hydrated.urls[p.id] && signed.urls[p.id]) {
@@ -254,7 +303,7 @@ export function App() {
   // Persist offline snapshot whenever core data changes
   useEffect(() => {
     if (!session?.user?.id || pieces.length === 0) return;
-    saveOfflineSnapshot({
+    void saveOfflineSnapshot({
       uid: session.user.id,
       pieces,
       looks,
@@ -264,22 +313,132 @@ export function App() {
     });
   }, [session?.user?.id, pieces, looks, history, userState]);
 
-  // Load wardrobe data: instant IndexedDB hydrate -> Supabase cloud refresh
+  // Fetch fresh state from Supabase ONLY when pending offline queue is completely empty
+  const fetchCloudStateIfQueueEmpty = useCallback(
+    async (uid: string) => {
+      if (!navigator.onLine) return;
+      const remaining = await countPendingMutations(uid);
+      setPendingSyncCount(remaining);
+      if (remaining > 0) return;
+
+      const [pRes, lRes, hRes, sRes] = await Promise.all([
+        supabase.from("pieces").select("*").eq("user_id", uid).order("id"),
+        supabase.from("looks").select("*").eq("user_id", uid).order("id"),
+        supabase
+          .from("wear_history")
+          .select("*")
+          .eq("user_id", uid)
+          .order("worn_at", { ascending: false })
+          .limit(60),
+        supabase.from("user_state").select("*").eq("user_id", uid).maybeSingle(),
+      ]);
+
+      // Re-verify queue stayed empty while cloud fetch was in flight (avoid clobbering concurrent offline edits)
+      const remainingAfter = await countPendingMutations(uid);
+      setPendingSyncCount(remainingAfter);
+      if (remainingAfter > 0) return;
+
+      if (pRes.data) {
+        const list = pRes.data as Piece[];
+        piecesRef.current = list;
+        setPieces(list);
+        void syncPhotosWithCache(list);
+      }
+      if (lRes.data) {
+        const list = lRes.data as Look[];
+        looksRef.current = list;
+        setLooks(list);
+      }
+      if (hRes.data) {
+        const list = hRes.data as WearEntry[];
+        historyRef.current = list;
+        setHistory(list);
+      }
+      if (sRes.data) {
+        const st = sRes.data as Partial<UserState>;
+        const nextSt: UserState = {
+          user_id: uid,
+          theme: st.theme === "dark" ? "dark" : "light",
+          favorites: Array.isArray(st.favorites) ? st.favorites : [],
+          week_config:
+            Array.isArray(st.week_config) && st.week_config.length === 7
+              ? st.week_config
+              : DEFAULT_WEEK,
+          triage_done: st.triage_done || {},
+          bought: st.bought || {},
+          pack_checked: st.pack_checked || {},
+          wear_since_wash: st.wear_since_wash || {},
+        };
+        userStateRef.current = nextSt;
+        setUserState(nextSt);
+      }
+    },
+    [syncPhotosWithCache]
+  );
+
+  // Flush offline mutation queue; only reload cloud data once queue reaches 0
+  const flushQueueForUser = useCallback(
+    async (uid: string, opts?: { notifySuccess?: boolean; refreshAfter?: boolean }) => {
+      const before = await countPendingMutations(uid);
+      setPendingSyncCount(before);
+      if (before === 0) return { flushed: 0, remaining: 0 };
+
+      if (!navigator.onLine) return { flushed: 0, remaining: before };
+
+      setSyncingPending(true);
+      try {
+        const res = await flushPendingMutations(uid);
+        setPendingSyncCount(res.remaining);
+
+        if (res.rejectedErrors.length > 0) {
+          notify(`Erro ao sincronizar pendência: ${res.rejectedErrors[0]}`);
+        } else if (opts?.notifySuccess && res.flushed > 0 && res.remaining === 0) {
+          notify(
+            res.flushed === 1
+              ? "1 alteração pendente sincronizada com a nuvem!"
+              : `${res.flushed} alterações pendentes sincronizadas com a nuvem!`
+          );
+        }
+
+        if (opts?.refreshAfter && res.remaining === 0) {
+          await fetchCloudStateIfQueueEmpty(uid);
+        }
+        return { flushed: res.flushed, remaining: res.remaining };
+      } finally {
+        setSyncingPending(false);
+      }
+    },
+    [fetchCloudStateIfQueueEmpty, notify]
+  );
+
+  // Load wardrobe data: 1) hydrate local snapshot -> 2) flush pending queue -> 3) cloud fetch ONLY if queue empty
   const loadWardrobeData = useCallback(
     async (uid: string) => {
       setDataLoading(true);
       try {
         // 1. Instant offline boot from IndexedDB
-        const snap = await loadOfflineSnapshot(uid);
+        const [snap, initialPending] = await Promise.all([
+          loadOfflineSnapshot(uid),
+          countPendingMutations(uid),
+        ]);
+        setPendingSyncCount(initialPending);
+
         if (snap && snap.pieces.length > 0) {
-          setPieces(snap.pieces);
-          setLooks(snap.looks || []);
-          setHistory(snap.history || []);
-          setUserState({
+          piecesRef.current = snap.pieces;
+          looksRef.current = snap.looks || [];
+          historyRef.current = snap.history || [];
+          const restoredState: UserState = {
             ...EMPTY_STATE,
             ...snap.userState,
             wear_since_wash: snap.userState?.wear_since_wash || {},
-          });
+          };
+          userStateRef.current = restoredState;
+
+          setPieces(snap.pieces);
+          setLooks(snap.looks || []);
+          setHistory(snap.history || []);
+          setUserState(restoredState);
+
           const cached = await hydrateCachedPhotos(snap.pieces);
           if (Object.keys(cached.urls).length > 0) {
             mergePhotoUrls(cached.urls);
@@ -296,59 +455,56 @@ export function App() {
 
         if (!navigator.onLine) return;
 
-        // 2. Fresh cloud sync from Supabase
-        const [pRes, lRes, hRes, sRes] = await Promise.all([
-          supabase.from("pieces").select("*").eq("user_id", uid).order("id"),
-          supabase.from("looks").select("*").eq("user_id", uid).order("id"),
-          supabase
-            .from("wear_history")
-            .select("*")
-            .eq("user_id", uid)
-            .order("worn_at", { ascending: false })
-            .limit(60),
-          supabase.from("user_state").select("*").eq("user_id", uid).maybeSingle(),
-        ]);
+        // 2. Flush any pending offline edits BEFORE fetching from Supabase
+        const flushRes = await flushQueueForUser(uid, {
+          notifySuccess: initialPending > 0,
+          refreshAfter: false,
+        });
 
-        if (pRes.data) {
-          const list = pRes.data as Piece[];
-          setPieces(list);
-          void syncPhotosWithCache(list);
-        }
-        if (lRes.data) setLooks(lRes.data as Look[]);
-        if (hRes.data) setHistory(hRes.data as WearEntry[]);
-        if (sRes.data) {
-          const st = sRes.data as Partial<UserState>;
-          setUserState({
-            user_id: uid,
-            theme: st.theme === "dark" ? "dark" : "light",
-            favorites: Array.isArray(st.favorites) ? st.favorites : [],
-            week_config:
-              Array.isArray(st.week_config) && st.week_config.length === 7
-                ? st.week_config
-                : DEFAULT_WEEK,
-            triage_done: st.triage_done || {},
-            bought: st.bought || {},
-            pack_checked: st.pack_checked || {},
-            wear_since_wash: st.wear_since_wash || {},
-          });
+        // 3. Only replace local state with cloud data once the queue is completely empty
+        if (flushRes.remaining === 0) {
+          await fetchCloudStateIfQueueEmpty(uid);
         }
       } finally {
         setDataLoading(false);
       }
     },
-    [mergePhotoUrls, syncPhotosWithCache]
+    [mergePhotoUrls, flushQueueForUser, fetchCloudStateIfQueueEmpty]
   );
 
   useEffect(() => {
     if (session?.user?.id) {
-      loadWardrobeData(session.user.id);
+      void loadWardrobeData(session.user.id);
     } else {
+      piecesRef.current = [];
+      looksRef.current = [];
+      historyRef.current = [];
+      userStateRef.current = EMPTY_STATE;
       setPieces([]);
       setLooks([]);
       setHistory([]);
       setPhotoUrls({});
+      setPendingSyncCount(0);
     }
   }, [session?.user?.id, loadWardrobeData]);
+
+  // Online / Offline listener — automatically flush pending queue on reconnect
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      const uid = session?.user?.id;
+      if (uid) {
+        void flushQueueForUser(uid, { notifySuccess: true, refreshAfter: true });
+      }
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [session?.user?.id, flushQueueForUser]);
 
   // Auto-refresh missing/expired remote URLs if tab returns after 45 min
   useEffect(() => {
@@ -417,56 +573,109 @@ export function App() {
     fetchWeather();
   }, [fetchWeather]);
 
-  // Persist user_state helper
-  const patchUserState = useCallback(
-    async (patch: Partial<UserState>) => {
-      if (!session?.user?.id) return;
-      const next = { ...userState, ...patch, user_id: session.user.id };
-      setUserState(next);
-      if (!navigator.onLine) return;
-      await supabase.from("user_state").upsert({
-        user_id: session.user.id,
-        theme: next.theme,
-        favorites: next.favorites,
-        week_config: next.week_config,
-        triage_done: next.triage_done,
-        bought: next.bought,
-        pack_checked: next.pack_checked,
-        wear_since_wash: next.wear_since_wash,
-        updated_at: new Date().toISOString(),
-      });
+  // Run mutations with queue + keep pending count updated
+  const runWrite = useCallback(
+    async (uid: string, mutations: PendingMutationInput[]): Promise<MutationResult> => {
+      const res = await executeMutationsWithQueue(uid, mutations);
+      setPendingSyncCount(res.pendingCount);
+      return res;
     },
-    [session?.user?.id, userState]
+    []
   );
 
-  // Piece mutation helpers
-  const savePiecePatch = useCallback(
-    async (id: string, patch: Partial<Piece>) => {
-      if (!session?.user?.id) return;
-      setPieces((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-      if (!navigator.onLine) {
-        notify("Salvo localmente (sem internet no momento).");
-        return;
+  // Persist user_state helper (offline-queued + rollback on Supabase refusal)
+  const patchUserState = useCallback(
+    async (patch: Partial<UserState>): Promise<MutationResult> => {
+      if (!session?.user?.id) {
+        return { ok: false, queued: false, pendingCount: 0, errorMessage: "Sessão expirada." };
       }
-      const { error } = await supabase
-        .from("pieces")
-        .update({ ...patch, updated_at: new Date().toISOString() })
-        .eq("user_id", session.user.id)
-        .eq("id", id);
-      if (error) notify("Erro ao salvar alteração: " + error.message);
+      const uid = session.user.id;
+      const prev = userStateRef.current;
+      const next: UserState = { ...prev, ...patch, user_id: uid };
+      userStateRef.current = next;
+      setUserState(next);
+      persistSnapshotNow(uid, { userState: next });
+
+      const res = await runWrite(uid, [
+        {
+          uid,
+          table: "user_state",
+          operation: "upsert",
+          onConflict: "user_id",
+          data: buildUserStateRow(uid, next),
+        },
+      ]);
+
+      if (!res.ok) {
+        userStateRef.current = prev;
+        setUserState(prev);
+        persistSnapshotNow(uid, { userState: prev });
+        notify("Erro ao salvar preferências: " + (res.errorMessage || "tente novamente."));
+      }
+      return res;
     },
-    [session?.user?.id, notify]
+    [session?.user?.id, persistSnapshotNow, runWrite, notify]
+  );
+
+  // Piece mutation helper (offline-queued + rollback on Supabase refusal)
+  const savePiecePatch = useCallback(
+    async (
+      id: string,
+      patch: Partial<Piece>,
+      opts?: { silentOfflineToast?: boolean }
+    ): Promise<MutationResult> => {
+      if (!session?.user?.id) {
+        return { ok: false, queued: false, pendingCount: 0, errorMessage: "Sessão expirada." };
+      }
+      const uid = session.user.id;
+      const prevPieces = piecesRef.current;
+      const nowIso = new Date().toISOString();
+      const nextPieces = prevPieces.map((p) =>
+        p.id === id ? { ...p, ...patch, updated_at: nowIso } : p
+      );
+      piecesRef.current = nextPieces;
+      setPieces(nextPieces);
+      await persistSnapshotNow(uid, { pieces: nextPieces });
+
+      const res = await runWrite(uid, [
+        {
+          uid,
+          table: "pieces",
+          operation: "update",
+          filters: [
+            { col: "user_id", op: "eq", val: uid },
+            { col: "id", op: "eq", val: id },
+          ],
+          data: { ...patch, updated_at: nowIso },
+        },
+      ]);
+
+      if (!res.ok) {
+        piecesRef.current = prevPieces;
+        setPieces(prevPieces);
+        persistSnapshotNow(uid, { pieces: prevPieces });
+        notify("Erro ao salvar alteração: " + (res.errorMessage || "recusado pelo servidor."));
+      } else if (res.queued && !opts?.silentOfflineToast) {
+        notify(`Alteração em ${id} salva na fila offline (${res.pendingCount} pendentes).`);
+      }
+      return res;
+    },
+    [session?.user?.id, persistSnapshotNow, runWrite, notify]
   );
 
   const uploadPiecePhoto = useCallback(
     async (id: string, blob: Blob, fitMode?: FitMode) => {
       if (!session?.user?.id) return;
+      if (!navigator.onLine) {
+        notify("Sem internet: o envio de novas fotos exige conexão.");
+        return;
+      }
       const uid = session.user.id;
       const ext = blob.type === "image/webp" ? "webp" : blob.type === "image/png" ? "png" : "jpg";
       const contentType =
         ext === "webp" ? "image/webp" : ext === "png" ? "image/png" : "image/jpeg";
       const path = `${uid}/${id}.${ext}`;
-      const cur = pieces.find((p) => p.id === id);
+      const cur = piecesRef.current.find((p) => p.id === id);
       const nextVer = (cur?.photo_version || 1) + 1;
 
       const { error: upErr } = await supabase.storage
@@ -482,7 +691,8 @@ export function App() {
         photo_version: nextVer,
         ...(fitMode ? { fit_mode: fitMode } : {}),
       };
-      await savePiecePatch(id, patch);
+      const res = await savePiecePatch(id, patch);
+      if (!res.ok) return;
 
       const cacheKey = photoCacheKey({ photo_path: path, photo_version: nextVer });
       if (cacheKey) {
@@ -496,7 +706,7 @@ export function App() {
         }));
       }
     },
-    [session?.user?.id, pieces, savePiecePatch, mergePhotoUrls, notify]
+    [session?.user?.id, savePiecePatch, mergePhotoUrls, notify]
   );
 
   const createNewPiece = useCallback(
@@ -515,7 +725,7 @@ export function App() {
     }) => {
       if (!session?.user?.id) return;
       const uid = session.user.id;
-      const existingNums = pieces
+      const existingNums = piecesRef.current
         .filter((p) => p.id.startsWith(payload.prefix))
         .map((p) => parseInt(p.id.slice(1), 10))
         .filter((n) => !Number.isNaN(n));
@@ -525,6 +735,10 @@ export function App() {
       let photoPath: string | null = null;
       let isCutout = false;
       if (payload.photoBlob) {
+        if (!navigator.onLine) {
+          notify("Sem internet: o cadastro com foto exige conexão.");
+          return;
+        }
         const ext =
           payload.photoBlob.type === "image/webp"
             ? "webp"
@@ -571,13 +785,29 @@ export function App() {
         wear_count: 0,
       };
 
-      const { error } = await supabase.from("pieces").insert(newPiece);
-      if (error) {
-        notify("Erro ao criar peça: " + error.message);
+      const prevPieces = piecesRef.current;
+      const nextPieces = [...prevPieces, newPiece];
+      piecesRef.current = nextPieces;
+      setPieces(nextPieces);
+      await persistSnapshotNow(uid, { pieces: nextPieces });
+
+      const res = await runWrite(uid, [
+        {
+          uid,
+          table: "pieces",
+          operation: "upsert",
+          onConflict: "user_id,id",
+          data: newPiece as unknown as Record<string, unknown>,
+        },
+      ]);
+      if (!res.ok) {
+        piecesRef.current = prevPieces;
+        setPieces(prevPieces);
+        persistSnapshotNow(uid, { pieces: prevPieces });
+        notify("Erro ao criar peça: " + (res.errorMessage || "recusado pelo servidor."));
         return;
       }
 
-      setPieces((prev) => [...prev, newPiece]);
       if (photoPath && payload.photoBlob) {
         const key = photoCacheKey({ photo_path: photoPath, photo_version: 1 });
         if (key) {
@@ -585,102 +815,245 @@ export function App() {
           mergePhotoUrls({ [newId]: url });
         }
       }
-      notify(`Peça ${newId} adicionada ao armário!`);
+      notify(
+        res.queued
+          ? `Peça ${newId} salva offline (${res.pendingCount} pendentes).`
+          : `Peça ${newId} adicionada ao armário!`
+      );
     },
-    [session?.user?.id, pieces, mergePhotoUrls, notify]
+    [session?.user?.id, persistSnapshotNow, runWrite, mergePhotoUrls, notify]
   );
 
-  // Lookbook CRUD
+  // Lookbook CRUD (offline-queued + rollback on refusal)
   const handleSaveLook = useCallback(
     async (look: Omit<Look, "user_id">) => {
       if (!session?.user?.id) return;
       const uid = session.user.id;
+      const prevLooks = looksRef.current;
+
       if (typeof look.id === "number") {
-        const { error } = await supabase
-          .from("looks")
-          .update({
-            titulo: look.titulo || "",
-            contexto: look.contexto,
-            cima: look.cima,
-            baixo: look.baixo,
-            camada: look.camada,
-            calcado: look.calcado,
-            motivo: look.motivo,
-          })
-          .eq("user_id", uid)
-          .eq("id", look.id);
-        if (error) {
-          notify("Erro ao atualizar look: " + error.message);
+        const nextLooks = prevLooks.map((l) => (l.id === look.id ? { ...l, ...look } : l));
+        looksRef.current = nextLooks;
+        setLooks(nextLooks);
+        persistSnapshotNow(uid, { looks: nextLooks });
+
+        const res = await runWrite(uid, [
+          {
+            uid,
+            table: "looks",
+            operation: "update",
+            filters: [
+              { col: "user_id", op: "eq", val: uid },
+              { col: "id", op: "eq", val: look.id },
+            ],
+            data: {
+              titulo: look.titulo || "",
+              contexto: look.contexto,
+              cima: look.cima,
+              baixo: look.baixo,
+              camada: look.camada,
+              calcado: look.calcado,
+              motivo: look.motivo,
+            },
+          },
+        ]);
+        if (!res.ok) {
+          looksRef.current = prevLooks;
+          setLooks(prevLooks);
+          persistSnapshotNow(uid, { looks: prevLooks });
+          notify("Erro ao atualizar look: " + (res.errorMessage || "recusado pelo servidor."));
           return;
         }
-        setLooks((prev) => prev.map((l) => (l.id === look.id ? { ...l, ...look } : l)));
-        notify("Look atualizado no Lookbook!");
+        notify(
+          res.queued
+            ? `Look atualizado offline (${res.pendingCount} pendentes).`
+            : "Look atualizado no Lookbook!"
+        );
       } else {
-        const { data, error } = await supabase
+        const insertPayload = {
+          user_id: uid,
+          titulo: look.titulo || "",
+          contexto: look.contexto,
+          cima: look.cima,
+          baixo: look.baixo,
+          camada: look.camada,
+          calcado: look.calcado,
+          motivo: look.motivo,
+        };
+
+        const existingPending = await countPendingMutations(uid);
+        if (!navigator.onLine || existingPending > 0) {
+          const tempLook: Look = { ...insertPayload, id: -Date.now() };
+          const nextLooks = [tempLook, ...prevLooks];
+          looksRef.current = nextLooks;
+          setLooks(nextLooks);
+          persistSnapshotNow(uid, { looks: nextLooks });
+          const pendingCount = await enqueuePendingMutations([
+            { uid, table: "looks", operation: "insert", data: insertPayload },
+          ]);
+          setPendingSyncCount(pendingCount);
+          notify(`Look salvo offline (${pendingCount} pendentes).`);
+          return;
+        }
+
+        const { data, error, status } = await supabase
           .from("looks")
-          .insert({
-            user_id: uid,
-            titulo: look.titulo || "",
-            contexto: look.contexto,
-            cima: look.cima,
-            baixo: look.baixo,
-            camada: look.camada,
-            calcado: look.calcado,
-            motivo: look.motivo,
-          })
+          .insert(insertPayload)
           .select()
           .single();
+
         if (error) {
+          if (isNetworkFailure(error, status)) {
+            const tempLook: Look = { ...insertPayload, id: -Date.now() };
+            const nextLooks = [tempLook, ...prevLooks];
+            looksRef.current = nextLooks;
+            setLooks(nextLooks);
+            persistSnapshotNow(uid, { looks: nextLooks });
+            const pendingCount = await enqueuePendingMutations([
+              { uid, table: "looks", operation: "insert", data: insertPayload },
+            ]);
+            setPendingSyncCount(pendingCount);
+            notify(`Look salvo offline (${pendingCount} pendentes).`);
+            return;
+          }
           notify("Erro ao salvar look: " + error.message);
           return;
         }
-        if (data) setLooks((prev) => [data as Look, ...prev]);
+
+        if (data) {
+          const nextLooks = [data as Look, ...prevLooks];
+          looksRef.current = nextLooks;
+          setLooks(nextLooks);
+          persistSnapshotNow(uid, { looks: nextLooks });
+        }
         notify("Look salvo no Lookbook!");
       }
     },
-    [session?.user?.id, notify]
+    [session?.user?.id, persistSnapshotNow, runWrite, notify]
   );
 
   const handleDeleteLook = useCallback(
     async (id: number) => {
       if (!session?.user?.id) return;
-      const { error } = await supabase
-        .from("looks")
-        .delete()
-        .eq("user_id", session.user.id)
-        .eq("id", id);
-      if (error) {
-        notify("Erro ao remover look: " + error.message);
+      const uid = session.user.id;
+      const prevLooks = looksRef.current;
+      const nextLooks = prevLooks.filter((l) => l.id !== id);
+      looksRef.current = nextLooks;
+      setLooks(nextLooks);
+      persistSnapshotNow(uid, { looks: nextLooks });
+
+      const res = await runWrite(uid, [
+        {
+          uid,
+          table: "looks",
+          operation: "delete",
+          filters: [
+            { col: "user_id", op: "eq", val: uid },
+            { col: "id", op: "eq", val: id },
+          ],
+        },
+      ]);
+      if (!res.ok) {
+        looksRef.current = prevLooks;
+        setLooks(prevLooks);
+        persistSnapshotNow(uid, { looks: prevLooks });
+        notify("Erro ao remover look: " + (res.errorMessage || "recusado pelo servidor."));
         return;
       }
-      setLooks((prev) => prev.filter((l) => l.id !== id));
-      notify("Look removido do Lookbook.");
+      notify(
+        res.queued
+          ? `Remoção salva offline (${res.pendingCount} pendentes).`
+          : "Look removido do Lookbook."
+      );
     },
-    [session?.user?.id, notify]
+    [session?.user?.id, persistSnapshotNow, runWrite, notify]
   );
 
-  // Toggle laundry with automatic wear_since_wash reset when cleaned
+  // Toggle laundry with automatic wear_since_wash reset when cleaned (atomic error handling & queue)
   const handleToggleLaundry = useCallback(
-    (id: string, inLaundry: boolean) => {
-      void savePiecePatch(id, { in_laundry: inLaundry });
-      if (!inLaundry && userState.wear_since_wash[id]) {
-        const nextMap = { ...userState.wear_since_wash };
+    async (id: string, inLaundry: boolean) => {
+      if (!session?.user?.id) return;
+      const uid = session.user.id;
+      const prevPieces = piecesRef.current;
+      const prevUserState = userStateRef.current;
+      const nowIso = new Date().toISOString();
+
+      const nextPieces = prevPieces.map((p) =>
+        p.id === id ? { ...p, in_laundry: inLaundry, updated_at: nowIso } : p
+      );
+      const shouldResetWear = !inLaundry && Boolean(prevUserState.wear_since_wash[id]);
+      let nextUserState = prevUserState;
+      if (shouldResetWear) {
+        const nextMap = { ...prevUserState.wear_since_wash };
         delete nextMap[id];
-        void patchUserState({ wear_since_wash: nextMap });
+        nextUserState = { ...prevUserState, wear_since_wash: nextMap, user_id: uid };
       }
-      notify(inLaundry ? `${id} foi para o cesto.` : `${id} voltou limpo!`);
+
+      piecesRef.current = nextPieces;
+      userStateRef.current = nextUserState;
+      setPieces(nextPieces);
+      if (shouldResetWear) setUserState(nextUserState);
+      persistSnapshotNow(uid, { pieces: nextPieces, userState: nextUserState });
+
+      const mutations: PendingMutationInput[] = [
+        {
+          uid,
+          table: "pieces",
+          operation: "update",
+          filters: [
+            { col: "user_id", op: "eq", val: uid },
+            { col: "id", op: "eq", val: id },
+          ],
+          data: { in_laundry: inLaundry, updated_at: nowIso },
+        },
+      ];
+      if (shouldResetWear) {
+        mutations.push({
+          uid,
+          table: "user_state",
+          operation: "upsert",
+          onConflict: "user_id",
+          data: buildUserStateRow(uid, nextUserState),
+        });
+      }
+
+      const res = await runWrite(uid, mutations);
+      if (!res.ok) {
+        piecesRef.current = prevPieces;
+        userStateRef.current = prevUserState;
+        setPieces(prevPieces);
+        setUserState(prevUserState);
+        persistSnapshotNow(uid, { pieces: prevPieces, userState: prevUserState });
+        notify("Erro ao atualizar cesto: " + (res.errorMessage || "recusado pelo servidor."));
+        return;
+      }
+
+      const baseMsg = inLaundry ? `${id} foi para o cesto.` : `${id} voltou limpo!`;
+      notify(res.queued ? `${baseMsg} (pendente offline)` : baseMsg);
     },
-    [savePiecePatch, userState.wear_since_wash, patchUserState, notify]
+    [session?.user?.id, persistSnapshotNow, runWrite, notify]
   );
 
-  // Mark worn with smart wear-before-wash counter + 6.5s Undo
+  // Mark worn: client UUID + upsert wear_history + full 4-piece Undo + offline queue + error rollback
   const handleMarkWorn = useCallback(
     async (rec: OutfitRec, ctxLabel: string) => {
       if (!session?.user?.id) return;
       const uid = session.user.id;
-      const ids = [rec.t.id, rec.layer?.id, rec.b.id, rec.s.id].filter(Boolean) as string[];
-      const prevLaundry = rec.t.in_laundry;
-      const prevWearMap = { ...userState.wear_since_wash };
+      const prevPieces = piecesRef.current;
+      const prevHistory = historyRef.current;
+      const prevUserState = userStateRef.current;
+
+      const involvedIds = [rec.t.id, rec.layer?.id, rec.b.id, rec.s.id].filter(Boolean) as string[];
+      const prevPieceSnapshots = involvedIds.map((id) => {
+        const p = prevPieces.find((x) => x.id === id);
+        return {
+          id,
+          wear_count: p?.wear_count ?? 0,
+          in_laundry: Boolean(p?.in_laundry),
+        };
+      });
+
+      const prevWearMap = { ...prevUserState.wear_since_wash };
       const nextWearMap = { ...prevWearMap };
 
       // Base top goes straight to laundry if max == 1, otherwise increments
@@ -709,66 +1082,112 @@ export function App() {
         }
       }
 
-      const { data: inserted } = await supabase
-        .from("wear_history")
-        .insert({
-          user_id: uid,
-          ctx: ctxLabel,
-          top_id: rec.t.id,
-          layer_id: rec.layer?.id || null,
-          bottom_id: rec.b.id,
-          shoe_id: rec.s.id,
-        })
-        .select()
-        .single();
+      const entryId = generateUuid();
+      const nowIso = new Date().toISOString();
+      const newEntry: WearEntry = {
+        id: entryId,
+        user_id: uid,
+        worn_at: nowIso,
+        ctx: ctxLabel,
+        top_id: rec.t.id,
+        layer_id: rec.layer?.id || null,
+        bottom_id: rec.b.id,
+        shoe_id: rec.s.id,
+      };
 
-      if (inserted) {
-        setHistory((prev) => [inserted as WearEntry, ...prev]);
+      const nextHistory = [newEntry, ...prevHistory];
+      const nextUserState: UserState = {
+        ...prevUserState,
+        wear_since_wash: nextWearMap,
+        user_id: uid,
+      };
+      const snapById = new Map(prevPieceSnapshots.map((s) => [s.id, s]));
+      const nextPieces = prevPieces.map((p) => {
+        const snap = snapById.get(p.id);
+        if (!snap) return p;
+        return {
+          ...p,
+          wear_count: snap.wear_count + 1,
+          in_laundry: p.id === rec.t.id && topToLaundry ? true : snap.in_laundry,
+          updated_at: nowIso,
+        };
+      });
+
+      // Optimistic local state + immediate IndexedDB snapshot
+      historyRef.current = nextHistory;
+      piecesRef.current = nextPieces;
+      userStateRef.current = nextUserState;
+      setHistory(nextHistory);
+      setPieces(nextPieces);
+      setUserState(nextUserState);
+      await persistSnapshotNow(uid, {
+        pieces: nextPieces,
+        history: nextHistory,
+        userState: nextUserState,
+      });
+
+      const mutations: PendingMutationInput[] = [
+        {
+          uid,
+          table: "wear_history",
+          operation: "upsert",
+          onConflict: "id",
+          data: newEntry as unknown as Record<string, unknown>,
+        },
+        {
+          uid,
+          table: "user_state",
+          operation: "upsert",
+          onConflict: "user_id",
+          data: buildUserStateRow(uid, nextUserState),
+        },
+        ...prevPieceSnapshots.map((snap): PendingMutationInput => ({
+          uid,
+          table: "pieces",
+          operation: "update",
+          filters: [
+            { col: "user_id", op: "eq", val: uid },
+            { col: "id", op: "eq", val: snap.id },
+          ],
+          data: {
+            wear_count: snap.wear_count + 1,
+            ...(snap.id === rec.t.id && topToLaundry ? { in_laundry: true } : {}),
+            updated_at: nowIso,
+          },
+        })),
+      ];
+
+      const res = await runWrite(uid, mutations);
+      if (!res.ok) {
+        // Supabase refused: roll back UI state completely and show error toast
+        historyRef.current = prevHistory;
+        piecesRef.current = prevPieces;
+        userStateRef.current = prevUserState;
+        setHistory(prevHistory);
+        setPieces(prevPieces);
+        setUserState(prevUserState);
+        persistSnapshotNow(uid, {
+          pieces: prevPieces,
+          history: prevHistory,
+          userState: prevUserState,
+        });
+        notify("Erro ao registrar uso: " + (res.errorMessage || "recusado pelo servidor."));
+        return;
       }
 
-      setPieces((prev) =>
-        prev.map((p) => {
-          if (p.id === rec.t.id) {
-            return {
-              ...p,
-              in_laundry: topToLaundry ? true : p.in_laundry,
-              wear_count: p.wear_count + 1,
-            };
-          }
-          if (ids.includes(p.id)) return { ...p, wear_count: p.wear_count + 1 };
-          return p;
-        })
-      );
-
-      await Promise.all([
-        patchUserState({ wear_since_wash: nextWearMap }),
-        ...ids.map((id) => {
-          const cur = pieces.find((x) => x.id === id);
-          const nextWear = (cur?.wear_count || 0) + 1;
-          return supabase
-            .from("pieces")
-            .update({
-              wear_count: nextWear,
-              ...(id === rec.t.id && topToLaundry ? { in_laundry: true } : {}),
-            })
-            .eq("user_id", uid)
-            .eq("id", id);
-        }),
-      ]);
-
       const firstDue = dueForWash[0];
-      const msg = firstDue
+      const baseMsg = firstDue
         ? `Registrado! ${rec.t.id} no cesto · ${firstDue.piece.id} atingiu ${firstDue.cur}/${firstDue.max} usos.`
         : topToLaundry
           ? `Registrado! ${rec.t.id} foi para o cesto.`
           : `Registrado! Usos atualizados.`;
+      const msg = res.queued ? `${baseMsg} (pendente offline)` : baseMsg;
 
       const washAction = firstDue
         ? {
             label: `Lavar ${firstDue.piece.id}`,
             onClick: () => {
-              void savePiecePatch(firstDue.piece.id, { in_laundry: true });
-              notify(`${firstDue.piece.id} enviada para o cesto!`);
+              void handleToggleLaundry(firstDue.piece.id, true);
             },
           }
         : undefined;
@@ -776,36 +1195,100 @@ export function App() {
       notify(
         msg,
         async () => {
-          if (inserted) {
-            await supabase.from("wear_history").delete().eq("id", inserted.id);
-            setHistory((prev) => prev.filter((h) => h.id !== inserted.id));
+          const beforeUndoHistory = historyRef.current;
+          const beforeUndoPieces = piecesRef.current;
+          const beforeUndoState = userStateRef.current;
+          const undoIso = new Date().toISOString();
+
+          const undoneHistory = beforeUndoHistory.filter((h) => h.id !== entryId);
+          const undoneState: UserState = {
+            ...beforeUndoState,
+            wear_since_wash: prevWearMap,
+            user_id: uid,
+          };
+          const undonePieces = beforeUndoPieces.map((p) => {
+            const snap = snapById.get(p.id);
+            if (!snap) return p;
+            return {
+              ...p,
+              wear_count: snap.wear_count,
+              in_laundry: snap.in_laundry,
+              updated_at: undoIso,
+            };
+          });
+
+          historyRef.current = undoneHistory;
+          piecesRef.current = undonePieces;
+          userStateRef.current = undoneState;
+          setHistory(undoneHistory);
+          setPieces(undonePieces);
+          setUserState(undoneState);
+          persistSnapshotNow(uid, {
+            pieces: undonePieces,
+            history: undoneHistory,
+            userState: undoneState,
+          });
+
+          // Restore wear_history, user_state, AND all 4 pieces (t, layer, b, s) in Supabase
+          const undoMutations: PendingMutationInput[] = [
+            {
+              uid,
+              table: "wear_history",
+              operation: "delete",
+              filters: [
+                { col: "user_id", op: "eq", val: uid },
+                { col: "id", op: "eq", val: entryId },
+              ],
+            },
+            {
+              uid,
+              table: "user_state",
+              operation: "upsert",
+              onConflict: "user_id",
+              data: buildUserStateRow(uid, undoneState),
+            },
+            ...prevPieceSnapshots.map((snap): PendingMutationInput => ({
+              uid,
+              table: "pieces",
+              operation: "update",
+              filters: [
+                { col: "user_id", op: "eq", val: uid },
+                { col: "id", op: "eq", val: snap.id },
+              ],
+              data: {
+                wear_count: snap.wear_count,
+                in_laundry: snap.in_laundry,
+                updated_at: undoIso,
+              },
+            })),
+          ];
+
+          const undoRes = await runWrite(uid, undoMutations);
+          if (!undoRes.ok) {
+            historyRef.current = beforeUndoHistory;
+            piecesRef.current = beforeUndoPieces;
+            userStateRef.current = beforeUndoState;
+            setHistory(beforeUndoHistory);
+            setPieces(beforeUndoPieces);
+            setUserState(beforeUndoState);
+            persistSnapshotNow(uid, {
+              pieces: beforeUndoPieces,
+              history: beforeUndoHistory,
+              userState: beforeUndoState,
+            });
+            notify("Erro ao desfazer registro: " + (undoRes.errorMessage || "tente novamente."));
+            return;
           }
-          setPieces((prev) =>
-            prev.map((p) => {
-              if (p.id === rec.t.id) {
-                return {
-                  ...p,
-                  in_laundry: prevLaundry,
-                  wear_count: Math.max(0, p.wear_count - 1),
-                };
-              }
-              if (ids.includes(p.id)) return { ...p, wear_count: Math.max(0, p.wear_count - 1) };
-              return p;
-            })
+          notify(
+            undoRes.queued
+              ? "Registro desfeito localmente (pendente offline)."
+              : "Registro desfeito!"
           );
-          await Promise.all([
-            patchUserState({ wear_since_wash: prevWearMap }),
-            supabase
-              .from("pieces")
-              .update({ in_laundry: prevLaundry, wear_count: rec.t.wear_count })
-              .eq("user_id", uid)
-              .eq("id", rec.t.id),
-          ]);
         },
         washAction
       );
     },
-    [session?.user?.id, pieces, userState.wear_since_wash, patchUserState, savePiecePatch, notify]
+    [session?.user?.id, persistSnapshotNow, runWrite, handleToggleLaundry, notify]
   );
 
   const openLookCard = useCallback(
@@ -867,6 +1350,14 @@ export function App() {
         combosCount={combosCount}
         theme={userState.theme}
         isOnline={isOnline}
+        userEmail={session.user.email || ""}
+        pendingSyncCount={pendingSyncCount}
+        syncingPending={syncingPending}
+        onSyncPending={() => {
+          if (session.user.id) {
+            void flushQueueForUser(session.user.id, { notifySuccess: true, refreshAfter: true });
+          }
+        }}
         offlineCacheStatus={offlineCacheStatus}
         onResyncOfflineCache={() => {
           void syncPhotosWithCache(pieces, true);
@@ -877,9 +1368,9 @@ export function App() {
           setOfflineCacheStatus((prev) => ({ ...prev, cached: 0, bytes: 0 }));
           notify("Cache local de fotos limpo.");
         }}
-        onToggleTheme={() =>
-          patchUserState({ theme: userState.theme === "dark" ? "light" : "dark" })
-        }
+        onToggleTheme={() => {
+          void patchUserState({ theme: userState.theme === "dark" ? "light" : "dark" });
+        }}
         onOpenNewPiece={() => {
           setNewPiecePrefill(null);
           setNewPieceOpen(true);
@@ -937,11 +1428,11 @@ export function App() {
                 initialSelection={builderSelection}
                 onMarkWorn={handleMarkWorn}
                 onSaveToLookbook={(draft) => setSaveLookDraft(draft)}
-                onDeleteFavorite={(idx) =>
-                  patchUserState({
+                onDeleteFavorite={(idx) => {
+                  void patchUserState({
                     favorites: userState.favorites.filter((_, i) => i !== idx),
-                  })
-                }
+                  });
+                }}
                 onOpenCard={openLookCard}
                 onInspectPiece={setInspectId}
                 onNotify={(m) => notify(m)}
@@ -955,10 +1446,12 @@ export function App() {
                 weekConfig={userState.week_config}
                 packChecked={userState.pack_checked}
                 forecastDaily={forecastDaily}
-                onUpdateWeekConfig={(next: WeekDayConfig[]) =>
-                  patchUserState({ week_config: next })
-                }
-                onUpdatePackChecked={(next) => patchUserState({ pack_checked: next })}
+                onUpdateWeekConfig={(next: WeekDayConfig[]) => {
+                  void patchUserState({ week_config: next });
+                }}
+                onUpdatePackChecked={(next) => {
+                  void patchUserState({ pack_checked: next });
+                }}
                 onMarkWorn={handleMarkWorn}
                 onEditInBuilder={(rec) => {
                   setBuilderSelection({
@@ -982,40 +1475,180 @@ export function App() {
                 history={history}
                 wearSinceWash={userState.wear_since_wash}
                 onToggleLaundry={handleToggleLaundry}
-                onResetWearSinceWash={(id) => {
-                  const nextMap = { ...userState.wear_since_wash };
+                onResetWearSinceWash={async (id) => {
+                  const nextMap = { ...userStateRef.current.wear_since_wash };
                   delete nextMap[id];
-                  void patchUserState({ wear_since_wash: nextMap });
-                  notify(`Contador de usos de ${id} zerado.`);
+                  const res = await patchUserState({ wear_since_wash: nextMap });
+                  if (res.ok) {
+                    notify(
+                      res.queued
+                        ? `Contador de ${id} zerado offline.`
+                        : `Contador de usos de ${id} zerado.`
+                    );
+                  }
                 }}
                 onWashAll={async () => {
-                  const dirtyIds = new Set(pieces.filter((p) => p.in_laundry).map((p) => p.id));
-                  setPieces((prev) => prev.map((p) => ({ ...p, in_laundry: false })));
-                  const nextWear = { ...userState.wear_since_wash };
+                  const uid = session.user.id;
+                  const prevPieces = piecesRef.current;
+                  const prevUserState = userStateRef.current;
+                  const dirtyIds = new Set(prevPieces.filter((p) => p.in_laundry).map((p) => p.id));
+                  if (dirtyIds.size === 0) return;
+
+                  const nowIso = new Date().toISOString();
+                  const nextPieces = prevPieces.map((p) =>
+                    p.in_laundry ? { ...p, in_laundry: false, updated_at: nowIso } : p
+                  );
+                  const nextWear = { ...prevUserState.wear_since_wash };
                   dirtyIds.forEach((id) => delete nextWear[id]);
-                  await Promise.all([
-                    patchUserState({ wear_since_wash: nextWear }),
-                    supabase
-                      .from("pieces")
-                      .update({ in_laundry: false })
-                      .eq("user_id", session.user.id)
-                      .eq("in_laundry", true),
+                  const nextUserState: UserState = {
+                    ...prevUserState,
+                    wear_since_wash: nextWear,
+                    user_id: uid,
+                  };
+
+                  piecesRef.current = nextPieces;
+                  userStateRef.current = nextUserState;
+                  setPieces(nextPieces);
+                  setUserState(nextUserState);
+                  persistSnapshotNow(uid, { pieces: nextPieces, userState: nextUserState });
+
+                  const res = await runWrite(uid, [
+                    {
+                      uid,
+                      table: "user_state",
+                      operation: "upsert",
+                      onConflict: "user_id",
+                      data: buildUserStateRow(uid, nextUserState),
+                    },
+                    {
+                      uid,
+                      table: "pieces",
+                      operation: "update",
+                      filters: [
+                        { col: "user_id", op: "eq", val: uid },
+                        { col: "in_laundry", op: "eq", val: true },
+                      ],
+                      data: { in_laundry: false, updated_at: nowIso },
+                    },
                   ]);
-                  notify("Cesto esvaziado! Todas as peças disponíveis.");
+
+                  if (!res.ok) {
+                    piecesRef.current = prevPieces;
+                    userStateRef.current = prevUserState;
+                    setPieces(prevPieces);
+                    setUserState(prevUserState);
+                    persistSnapshotNow(uid, { pieces: prevPieces, userState: prevUserState });
+                    notify("Erro ao esvaziar o cesto: " + (res.errorMessage || "tente novamente."));
+                    return;
+                  }
+
+                  notify(
+                    res.queued
+                      ? "Cesto esvaziado localmente (pendente offline)."
+                      : "Cesto esvaziado! Todas as peças disponíveis."
+                  );
                 }}
                 onDeleteHistoryEntry={async (id) => {
-                  setHistory((prev) => prev.filter((h) => h.id !== id));
-                  await supabase.from("wear_history").delete().eq("id", id);
+                  const uid = session.user.id;
+                  const prevHistory = historyRef.current;
+                  const nextHistory = prevHistory.filter((h) => h.id !== id);
+                  historyRef.current = nextHistory;
+                  setHistory(nextHistory);
+                  persistSnapshotNow(uid, { history: nextHistory });
+
+                  const res = await runWrite(uid, [
+                    {
+                      uid,
+                      table: "wear_history",
+                      operation: "delete",
+                      filters: [
+                        { col: "user_id", op: "eq", val: uid },
+                        { col: "id", op: "eq", val: id },
+                      ],
+                    },
+                  ]);
+                  if (!res.ok) {
+                    historyRef.current = prevHistory;
+                    setHistory(prevHistory);
+                    persistSnapshotNow(uid, { history: prevHistory });
+                    notify("Erro ao remover registro: " + (res.errorMessage || "tente novamente."));
+                    return;
+                  }
+                  if (res.queued) notify("Remoção salva offline.");
                 }}
                 onClearHistory={async () => {
+                  const uid = session.user.id;
+                  const prevHistory = historyRef.current;
+                  const prevPieces = piecesRef.current;
+                  const prevUserState = userStateRef.current;
+                  const nowIso = new Date().toISOString();
+
+                  const nextPieces = prevPieces.map((p) => ({
+                    ...p,
+                    wear_count: 0,
+                    updated_at: nowIso,
+                  }));
+                  const nextUserState: UserState = {
+                    ...prevUserState,
+                    wear_since_wash: {},
+                    user_id: uid,
+                  };
+
+                  historyRef.current = [];
+                  piecesRef.current = nextPieces;
+                  userStateRef.current = nextUserState;
                   setHistory([]);
-                  setPieces((prev) => prev.map((p) => ({ ...p, wear_count: 0 })));
-                  await Promise.all([
-                    patchUserState({ wear_since_wash: {} }),
-                    supabase.from("wear_history").delete().eq("user_id", session.user.id),
-                    supabase.from("pieces").update({ wear_count: 0 }).eq("user_id", session.user.id),
+                  setPieces(nextPieces);
+                  setUserState(nextUserState);
+                  persistSnapshotNow(uid, {
+                    pieces: nextPieces,
+                    history: [],
+                    userState: nextUserState,
+                  });
+
+                  const res = await runWrite(uid, [
+                    {
+                      uid,
+                      table: "user_state",
+                      operation: "upsert",
+                      onConflict: "user_id",
+                      data: buildUserStateRow(uid, nextUserState),
+                    },
+                    {
+                      uid,
+                      table: "wear_history",
+                      operation: "delete",
+                      filters: [{ col: "user_id", op: "eq", val: uid }],
+                    },
+                    {
+                      uid,
+                      table: "pieces",
+                      operation: "update",
+                      filters: [{ col: "user_id", op: "eq", val: uid }],
+                      data: { wear_count: 0, updated_at: nowIso },
+                    },
                   ]);
-                  notify("Histórico limpo.");
+
+                  if (!res.ok) {
+                    historyRef.current = prevHistory;
+                    piecesRef.current = prevPieces;
+                    userStateRef.current = prevUserState;
+                    setHistory(prevHistory);
+                    setPieces(prevPieces);
+                    setUserState(prevUserState);
+                    persistSnapshotNow(uid, {
+                      pieces: prevPieces,
+                      history: prevHistory,
+                      userState: prevUserState,
+                    });
+                    notify("Erro ao limpar histórico: " + (res.errorMessage || "tente novamente."));
+                    return;
+                  }
+                  notify(
+                    res.queued
+                      ? "Histórico limpo localmente (pendente offline)."
+                      : "Histórico limpo."
+                  );
                 }}
                 onLoadInBuilder={(fav) => {
                   setBuilderSelection(fav);
@@ -1032,15 +1665,40 @@ export function App() {
                 photoUrls={photoUrls}
                 onInspectPiece={setInspectId}
                 onBatchUpdateDecision={async (ids, decisao: Decision) => {
-                  setPieces((prev) =>
-                    prev.map((p) => (ids.includes(p.id) ? { ...p, decisao } : p))
+                  const uid = session.user.id;
+                  const prevPieces = piecesRef.current;
+                  const nowIso = new Date().toISOString();
+                  const nextPieces = prevPieces.map((p) =>
+                    ids.includes(p.id) ? { ...p, decisao, updated_at: nowIso } : p
                   );
-                  await supabase
-                    .from("pieces")
-                    .update({ decisao })
-                    .eq("user_id", session.user.id)
-                    .in("id", ids);
-                  notify(`${ids.length} peças marcadas como ${decisao}.`);
+                  piecesRef.current = nextPieces;
+                  setPieces(nextPieces);
+                  persistSnapshotNow(uid, { pieces: nextPieces });
+
+                  const res = await runWrite(uid, [
+                    {
+                      uid,
+                      table: "pieces",
+                      operation: "update",
+                      filters: [
+                        { col: "user_id", op: "eq", val: uid },
+                        { col: "id", op: "in", val: ids },
+                      ],
+                      data: { decisao, updated_at: nowIso },
+                    },
+                  ]);
+                  if (!res.ok) {
+                    piecesRef.current = prevPieces;
+                    setPieces(prevPieces);
+                    persistSnapshotNow(uid, { pieces: prevPieces });
+                    notify("Erro ao atualizar lote: " + (res.errorMessage || "tente novamente."));
+                    return;
+                  }
+                  notify(
+                    res.queued
+                      ? `${ids.length} peças marcadas como ${decisao} (pendente offline).`
+                      : `${ids.length} peças marcadas como ${decisao}.`
+                  );
                 }}
                 onOpenNewPiece={() => {
                   setNewPiecePrefill(null);
@@ -1064,20 +1722,22 @@ export function App() {
                 photoUrls={photoUrls}
                 bought={userState.bought}
                 triageDone={userState.triage_done}
-                onToggleBought={(id) =>
-                  patchUserState({
-                    bought: { ...userState.bought, [id]: !userState.bought[id] },
-                  })
-                }
-                onToggleTriageDone={(id) =>
-                  patchUserState({
+                onToggleBought={(id) => {
+                  void patchUserState({
+                    bought: { ...userStateRef.current.bought, [id]: !userStateRef.current.bought[id] },
+                  });
+                }}
+                onToggleTriageDone={(id) => {
+                  void patchUserState({
                     triage_done: {
-                      ...userState.triage_done,
-                      [id]: !userState.triage_done[id],
+                      ...userStateRef.current.triage_done,
+                      [id]: !userStateRef.current.triage_done[id],
                     },
-                  })
-                }
-                onUpdatePiece={savePiecePatch}
+                  });
+                }}
+                onUpdatePiece={async (id, patch) => {
+                  await savePiecePatch(id, patch);
+                }}
                 onInspectPiece={setInspectId}
                 onAddGapToWardrobe={(prefill) => {
                   setNewPiecePrefill(prefill);
@@ -1099,7 +1759,7 @@ export function App() {
             photoUrls={photoUrls}
             onClose={() => setInspectId(null)}
             onSelectPiece={setInspectId}
-            onSavePiece={savePiecePatch}
+            onSavePiece={(id, patch) => savePiecePatch(id, patch, { silentOfflineToast: true })}
             onUploadPhoto={uploadPiecePhoto}
             onUseAsAnchorToday={(id) => {
               setTodayAnchorId(id);
@@ -1134,7 +1794,9 @@ export function App() {
             pieces={pieces}
             photoUrls={photoUrls}
             onClose={() => setRapidOpen(false)}
-            onUpdatePiece={savePiecePatch}
+            onUpdatePiece={async (id, patch) => {
+              await savePiecePatch(id, patch);
+            }}
             onOpenStudio={(id) => setInspectId(id)}
           />
         )}
