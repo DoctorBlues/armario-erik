@@ -436,7 +436,7 @@ export function ShoppingView({
                       <img
                         src={photoUrls[p.id]}
                         alt={p.id}
-                        className="w-9 h-11 object-cover rounded-lg shrink-0"
+                        className="w-9 h-11 object-contain p-0.5 studio-mat rounded-lg shrink-0"
                       />
                     )}
                     <div className="min-w-0">

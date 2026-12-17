@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Cropper, { type Area } from "react-easy-crop";
-import { Camera, Check, X } from "lucide-react";
+import { Camera, Check, Eraser, X } from "lucide-react";
 import { COLOR_PRESETS, type Season } from "../lib/types";
-import { readFileAsDataUrl, renderEditedPhotoBlob } from "../lib/imageStudio";
+import {
+  readFileAsDataUrl,
+  removePhotoBackgroundClient,
+  renderEditedPhotoBlob,
+} from "../lib/imageStudio";
 
 export interface NewPiecePrefill {
   prefix?: "C" | "M" | "P" | "B" | "S" | "A";
@@ -56,6 +60,8 @@ export function NewPieceModal({ open, prefill, onClose, onCreate }: NewPieceModa
   const [canLayer, setCanLayer] = useState(false);
 
   const [photoSrc, setPhotoSrc] = useState<string | null>(null);
+  const [hasAlpha, setHasAlpha] = useState(false);
+  const [removingBgLabel, setRemovingBgLabel] = useState<string | null>(null);
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [croppedArea, setCroppedArea] = useState<Area | null>(null);
@@ -75,6 +81,8 @@ export function NewPieceModal({ open, prefill, onClose, onCreate }: NewPieceModa
     setEst(prefill?.est || "ano todo");
     setCanLayer(prefill?.cat === "3ª Camada");
     setPhotoSrc(null);
+    setHasAlpha(false);
+    setRemovingBgLabel(null);
     setZoom(1);
     setCroppedArea(null);
   }, [open, prefill]);
@@ -89,8 +97,27 @@ export function NewPieceModal({ open, prefill, onClose, onCreate }: NewPieceModa
     const f = e.target.files?.[0];
     if (!f) return;
     setPhotoSrc(await readFileAsDataUrl(f));
+    setHasAlpha(f.type === "image/png" || f.type === "image/webp");
     setZoom(1);
     e.target.value = "";
+  }
+
+  async function handleRemoveBg() {
+    if (!photoSrc || removingBgLabel) return;
+    setRemovingBgLabel("Recortando…");
+    try {
+      const { dataUrl } = await removePhotoBackgroundClient(photoSrc, (lbl) =>
+        setRemovingBgLabel(lbl)
+      );
+      setPhotoSrc(dataUrl);
+      setHasAlpha(true);
+      setZoom(1);
+      setCrop({ x: 0, y: 0 });
+    } catch {
+      // Keep original image cleanly
+    } finally {
+      setRemovingBgLabel(null);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -105,6 +132,7 @@ export function NewPieceModal({ open, prefill, onClose, onCreate }: NewPieceModa
           rotation: 0,
           brightness: 1,
           contrast: 1,
+          preserveAlpha: hasAlpha,
         });
       }
       await onCreate({
@@ -178,22 +206,33 @@ export function NewPieceModal({ open, prefill, onClose, onCreate }: NewPieceModa
               )}
             </div>
             {photoSrc && (
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={1}
-                  max={2.4}
-                  step={0.05}
-                  value={zoom}
-                  onChange={(e) => setZoom(Number(e.target.value))}
-                  className="flex-1 accent-[var(--accent)]"
-                />
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={1}
+                    max={2.4}
+                    step={0.05}
+                    value={zoom}
+                    onChange={(e) => setZoom(Number(e.target.value))}
+                    className="flex-1 accent-[var(--accent)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className="text-xs font-semibold text-[var(--accent)] cursor-pointer"
+                  >
+                    Trocar
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="text-xs font-semibold text-[var(--accent)] cursor-pointer"
+                  disabled={Boolean(removingBgLabel)}
+                  onClick={handleRemoveBg}
+                  className="w-full h-8 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
-                  Trocar
+                  <Eraser className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>{removingBgLabel || (hasAlpha ? "Fundo removido" : "Remover fundo")}</span>
                 </button>
               </div>
             )}

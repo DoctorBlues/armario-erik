@@ -6,7 +6,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Crop,
+  Eraser,
   Layers,
+  Pin,
   RotateCcw,
   RotateCw,
   ShoppingBag,
@@ -26,8 +28,22 @@ import {
   type Season,
   type VideoFlag,
 } from "../lib/types";
-import { countPairingsFor, isBaseTop, isBottom, isLayer, isMoirePiece, isShoe, isTop, isTopVideoPiece } from "../lib/engine";
-import { readFileAsDataUrl, renderEditedPhotoBlob } from "../lib/imageStudio";
+import {
+  countPairingsFor,
+  getBestMatchesForPiece,
+  isBaseTop,
+  isBottom,
+  isLayer,
+  isMoirePiece,
+  isShoe,
+  isTop,
+  isTopVideoPiece,
+} from "../lib/engine";
+import {
+  readFileAsDataUrl,
+  removePhotoBackgroundClient,
+  renderEditedPhotoBlob,
+} from "../lib/imageStudio";
 
 interface PieceStudioModalProps {
   piece: Piece | null;
@@ -38,6 +54,7 @@ interface PieceStudioModalProps {
   onSavePiece: (id: string, patch: Partial<Piece>) => Promise<void>;
   onUploadPhoto: (id: string, blob: Blob, fitMode?: FitMode) => Promise<void>;
   onUseInBuilder: (id: string, asLayer?: boolean) => void;
+  onUseAsAnchorToday: (id: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -50,6 +67,7 @@ export function PieceStudioModal({
   onSavePiece,
   onUploadPhoto,
   onUseInBuilder,
+  onUseAsAnchorToday,
   onNotify,
 }: PieceStudioModalProps) {
   const [draft, setDraft] = useState<Piece | null>(null);
@@ -66,6 +84,8 @@ export function PieceStudioModal({
   const [contrast, setContrast] = useState(1);
   const [croppedArea, setCroppedArea] = useState<Area | null>(null);
   const [savingPhoto, setSavingPhoto] = useState(false);
+  const [localHasAlpha, setLocalHasAlpha] = useState(false);
+  const [removingBgLabel, setRemovingBgLabel] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -76,6 +96,8 @@ export function PieceStudioModal({
     setDraft({ ...piece });
     setEditingPhoto(false);
     setLocalSrc(null);
+    setLocalHasAlpha(false);
+    setRemovingBgLabel(null);
     setCrop({ x: 0, y: 0 });
     setZoom(1);
     setRotation(0);
@@ -121,23 +143,17 @@ export function PieceStudioModal({
 
   const matches = useMemo(() => {
     if (!draft) return [];
-    if (isTop(draft)) {
-      return previewPieces
-        .filter((b) => isBottom(b) && b.decisao !== "Doar")
-        .slice(0, 6);
-    }
-    if (isBottom(draft)) {
-      return previewPieces
-        .filter((t) => isBaseTop(t) && t.decisao !== "Doar" && !/estampa/.test(t.pat || "") && t.fam !== "torcida")
-        .slice(0, 6);
-    }
-    return [];
+    return getBestMatchesForPiece(previewPieces, draft, 6);
   }, [draft, previewPieces]);
 
   if (!piece || !draft) return null;
 
   const activePhotoSrc = localSrc || photoUrls[piece.id] || null;
+  const isCutout =
+    localHasAlpha ||
+    Boolean(piece.photo_path && /\.(webp|png)(\?|$)/i.test(piece.photo_path));
   const isContain =
+    isCutout ||
     draft.fit_mode === "contain" ||
     (draft.fit_mode === "auto" && /^[SA]/.test(draft.id));
 
@@ -163,12 +179,37 @@ export function PieceStudioModal({
     if (!file) return;
     const dataUrl = await readFileAsDataUrl(file);
     setLocalSrc(dataUrl);
+    setLocalHasAlpha(file.type === "image/png" || file.type === "image/webp");
     setEditingPhoto(true);
     setZoom(1);
     setRotation(0);
     setBrightness(1);
     setContrast(1);
     e.target.value = "";
+  }
+
+  async function handleRemoveBackground() {
+    if (!activePhotoSrc || removingBgLabel || savingPhoto) return;
+    setRemovingBgLabel("Preparando…");
+    try {
+      const { blob, dataUrl } = await removePhotoBackgroundClient(activePhotoSrc, (lbl) =>
+        setRemovingBgLabel(lbl)
+      );
+      if (editingPhoto) {
+        setLocalSrc(dataUrl);
+        setLocalHasAlpha(true);
+        setZoom(1);
+        setRotation(0);
+        onNotify("Fundo removido! Revise ou salve o recorte.");
+      } else {
+        await onUploadPhoto(piece!.id, blob, "contain");
+        onNotify("Fundo removido e foto salva no catálogo!");
+      }
+    } catch (err) {
+      onNotify("Não foi possível remover o fundo: " + String(err));
+    } finally {
+      setRemovingBgLabel(null);
+    }
   }
 
   async function handleQuickRotate(delta: number) {
@@ -184,6 +225,7 @@ export function PieceStudioModal({
         rotation: delta,
         brightness: 1,
         contrast: 1,
+        preserveAlpha: isCutout,
       });
       await onUploadPhoto(piece!.id, blob, draft?.fit_mode);
       onNotify("Foto girada e salva na nuvem!");
@@ -203,10 +245,12 @@ export function PieceStudioModal({
         rotation,
         brightness,
         contrast,
+        preserveAlpha: isCutout,
       });
-      await onUploadPhoto(piece!.id, blob, draft?.fit_mode);
+      await onUploadPhoto(piece!.id, blob, isCutout ? "contain" : draft?.fit_mode);
       setEditingPhoto(false);
       setLocalSrc(null);
+      setLocalHasAlpha(false);
       onNotify("Foto atualizada na nuvem!");
     } catch (err) {
       onNotify("Erro ao processar foto: " + String(err));
@@ -305,7 +349,11 @@ export function PieceStudioModal({
                   src={activePhotoSrc}
                   alt={draft.name}
                   className={`w-full h-full ${
-                    isContain ? "object-contain p-4" : "object-cover object-[center_22%]"
+                    isCutout
+                      ? "object-contain p-3 cutout-img"
+                      : isContain
+                        ? "object-contain p-4"
+                        : "object-cover object-[center_22%]"
                   }`}
                 />
               ) : (
@@ -363,6 +411,17 @@ export function PieceStudioModal({
                 <span>Foto</span>
               </button>
             </div>
+            {activePhotoSrc && (
+              <button
+                type="button"
+                disabled={Boolean(removingBgLabel) || savingPhoto}
+                onClick={handleRemoveBackground}
+                className="w-full h-9 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                <Eraser className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>{removingBgLabel || "Remover fundo (visual catálogo)"}</span>
+              </button>
+            )}
             <input
               ref={fileInputRef}
               type="file"
@@ -502,17 +561,30 @@ export function PieceStudioModal({
             {/* Quick Actions */}
             <div className="flex flex-wrap gap-2 pt-1">
               {(isBaseTop(draft) || isBottom(draft) || isShoe(draft) || isLayer(draft)) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onUseInBuilder(draft.id, isLayer(draft) && !isBaseTop(draft));
-                  }}
-                  className="flex-1 h-10 px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>Montar look</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onUseAsAnchorToday(draft.id);
+                    }}
+                    className="flex-1 h-10 px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Pin className="w-3.5 h-3.5" />
+                    <span>Usar hoje</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onUseInBuilder(draft.id, isLayer(draft) && !isBaseTop(draft));
+                    }}
+                    className="h-10 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Montador</span>
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -817,12 +889,12 @@ export function PieceStudioModal({
                       title={`${m.id} · ${m.name}`}
                       className="group text-left rounded-lg overflow-hidden bg-[var(--surface-2)] hover:ring-2 hover:ring-[var(--accent)] transition cursor-pointer"
                     >
-                      <div className="aspect-[3/4] w-full overflow-hidden">
+                      <div className="aspect-[3/4] w-full overflow-hidden studio-mat">
                         {photoUrls[m.id] ? (
                           <img
                             src={photoUrls[m.id]}
                             alt={m.id}
-                            className="w-full h-full object-cover object-[center_22%]"
+                            className="w-full h-full object-contain p-1 cutout-img"
                           />
                         ) : (
                           <div

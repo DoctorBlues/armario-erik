@@ -4,15 +4,19 @@ import {
   CloudCheck,
   Download,
   FileSpreadsheet,
+  HardDrive,
   KeyRound,
   Layers,
   LayoutGrid,
   LogOut,
   Moon,
   Plus,
+  RefreshCw,
   ShoppingBag,
   Sun,
   Tag,
+  Trash2,
+  WifiOff,
   X,
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
@@ -26,6 +30,10 @@ interface AppShellProps {
   piecesCount: number;
   combosCount: number;
   theme: "light" | "dark";
+  isOnline: boolean;
+  offlineCacheStatus: { cached: number; total: number; bytes: number; syncing: boolean };
+  onResyncOfflineCache: () => void;
+  onClearOfflineCache: () => void;
   onToggleTheme: () => void;
   onOpenNewPiece: () => void;
   pieces: Piece[];
@@ -52,6 +60,10 @@ export function AppShell({
   piecesCount,
   combosCount,
   theme,
+  isOnline,
+  offlineCacheStatus,
+  onResyncOfflineCache,
+  onClearOfflineCache,
   onToggleTheme,
   onOpenNewPiece,
   pieces,
@@ -93,10 +105,17 @@ export function AppShell({
                   <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--accent)]">
                     Pelotas
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--ok)]">
-                    <CloudCheck className="w-3 h-3" />
-                    Nuvem
-                  </span>
+                  {isOnline ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--ok)]">
+                      <CloudCheck className="w-3 h-3" />
+                      {offlineCacheStatus.syncing ? "Sincronizando…" : "Nuvem"}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--warn)]">
+                      <WifiOff className="w-3 h-3" />
+                      Offline
+                    </span>
+                  )}
                 </div>
                 <h1 className="font-serif text-lg sm:text-2xl font-semibold leading-none mt-0.5 text-[var(--ink)] whitespace-nowrap">
                   Armário do Erik
@@ -270,6 +289,41 @@ export function AppShell({
                 >
                   <Download className="w-4 h-4 text-[var(--accent)]" />
                   <span>Baixar Backup Completo (.json)</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)] inline-flex items-center gap-1.5">
+                  <HardDrive className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>Cache offline de fotos</span>
+                </p>
+                <span className="text-xs font-mono text-[var(--ink-2)] tabular-nums">
+                  {offlineCacheStatus.cached}/{offlineCacheStatus.total} ·{" "}
+                  {(offlineCacheStatus.bytes / (1024 * 1024)).toFixed(1)} MB
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-2)]">
+                Suas fotos ficam salvas no aparelho para abrir instantaneamente mesmo sem sinal no hospital ou avião.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={!isOnline || offlineCacheStatus.syncing}
+                  onClick={onResyncOfflineCache}
+                  className="flex-1 h-9 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${offlineCacheStatus.syncing ? "animate-spin" : ""}`} />
+                  <span>{offlineCacheStatus.syncing ? "Baixando…" : "Atualizar cache"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClearOfflineCache}
+                  className="h-9 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--bad-soft)] hover:text-[var(--bad)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Limpar</span>
                 </button>
               </div>
             </div>

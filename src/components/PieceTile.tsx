@@ -18,7 +18,9 @@ export function PieceTile({
   onQuickSwap,
   compact = false,
 }: PieceTileProps) {
+  const isCutout = Boolean(piece.photo_path && /\.(webp|png)(\?|$)/i.test(piece.photo_path));
   const isContain =
+    isCutout ||
     piece.fit_mode === "contain" ||
     (piece.fit_mode === "auto" && /^[SA]/.test(piece.id));
 
@@ -48,9 +50,11 @@ export function PieceTile({
             alt={piece.name}
             loading="lazy"
             className={`w-full h-full ${
-              isContain
-                ? "object-contain p-2.5"
-                : "object-cover object-[center_22%]"
+              isCutout
+                ? "object-contain p-1.5 cutout-img"
+                : isContain
+                  ? "object-contain p-2.5"
+                  : "object-cover object-[center_22%]"
             }`}
           />
         ) : (

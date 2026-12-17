@@ -1,14 +1,16 @@
 import { useMemo, useState } from "react";
-import { Check, Layers, Plus, Search, Sparkles, Trash2 } from "lucide-react";
+import { AlertCircle, Check, Layers, Plus, RotateCcw, Search, Sparkles, Trash2 } from "lucide-react";
 import { PieceTile } from "../components/PieceTile";
-import { isBaseTop, isBottom, isTop } from "../lib/engine";
+import { isBaseTop, isBottom, isTop, maxWearsBeforeWash } from "../lib/engine";
 import type { Piece, SavedFavoriteLook, WearEntry } from "../lib/types";
 
 interface LaundryViewProps {
   pieces: Piece[];
   photoUrls: Record<string, string>;
   history: WearEntry[];
+  wearSinceWash: Record<string, number>;
   onToggleLaundry: (id: string, inLaundry: boolean) => void;
+  onResetWearSinceWash: (id: string) => void;
   onWashAll: () => void;
   onDeleteHistoryEntry: (id: string) => void;
   onClearHistory: () => void;
@@ -20,7 +22,9 @@ export function LaundryView({
   pieces,
   photoUrls,
   history,
+  wearSinceWash,
   onToggleLaundry,
+  onResetWearSinceWash,
   onWashAll,
   onDeleteHistoryEntry,
   onClearHistory,
@@ -35,6 +39,19 @@ export function LaundryView({
   const clean = clothes.filter((p) => !p.in_laundry);
   const wornUnique = clothes.filter((p) => p.wear_count > 0).length;
   const mostWorn = [...clothes].sort((a, b) => b.wear_count - a.wear_count)[0];
+
+  const reusableInUse = useMemo(() => {
+    return clean
+      .map((p) => {
+        const max = maxWearsBeforeWash(p);
+        const cur = wearSinceWash[p.id] || 0;
+        return { piece: p, cur, max: max || 1 };
+      })
+      .filter((x) => x.max > 1 && x.cur > 0)
+      .sort((a, b) => b.cur / b.max - a.cur / a.max);
+  }, [clean, wearSinceWash]);
+
+  const dueForWashCount = reusableInUse.filter((x) => x.cur >= x.max).length;
 
   const quickPickerList = useMemo(() => {
     const q = pickerQuery.trim().toLowerCase();
@@ -145,7 +162,7 @@ export function LaundryView({
                       <img
                         src={photoUrls[p.id]}
                         alt={p.id}
-                        className="w-9 h-11 object-cover rounded-lg shrink-0"
+                        className="w-9 h-11 object-contain p-0.5 studio-mat rounded-lg shrink-0"
                       />
                     )}
                     <div>
@@ -191,12 +208,12 @@ export function LaundryView({
                   onClick={() => onToggleLaundry(p.id, true)}
                   className="flex-none w-20 rounded-xl overflow-hidden bg-[var(--surface-2)] hover:ring-2 hover:ring-[var(--accent)] text-left transition cursor-pointer relative"
                 >
-                  <div className="aspect-[3/4] w-full overflow-hidden">
+                  <div className="aspect-[3/4] w-full overflow-hidden studio-mat">
                     {photoUrls[p.id] ? (
                       <img
                         src={photoUrls[p.id]}
                         alt={p.id}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain p-1 cutout-img"
                       />
                     ) : (
                       <div className="w-full h-full" style={{ backgroundColor: p.hex }} />
@@ -253,13 +270,13 @@ export function LaundryView({
                         {ids.slice(0, 4).map((id) => (
                           <div
                             key={id}
-                            className="w-8 h-10 rounded-md overflow-hidden border border-[var(--surface-1)] bg-[var(--surface-1)]"
+                            className="w-8 h-10 rounded-md overflow-hidden border border-[var(--surface-1)] studio-mat"
                           >
                             {photoUrls[id] ? (
                               <img
                                 src={photoUrls[id]}
                                 alt={id}
-                                className="w-full h-full object-cover"
+                                className="w-full h-full object-contain p-0.5"
                               />
                             ) : (
                               <div
@@ -310,6 +327,106 @@ export function LaundryView({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Reusable Pieces Wear Counter (Calças / Tricôs / Jaquetas) */}
+      <div className="studio-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)]">
+              Usos desde a última lavagem (calças, bermudas e 2ª camada)
+            </span>
+            <p className="text-xs text-[var(--ink-2)] mt-0.5">
+              Camisetas e camisas vão direto ao cesto após 1 uso. Calças jeans aguentam 4 usos, sarja/tricô 3 usos e bermudas 2 usos.
+            </p>
+          </div>
+          {dueForWashCount > 0 && (
+            <span className="px-2.5 py-1 rounded-full bg-[var(--warn-soft)] text-[var(--warn)] text-xs font-bold inline-flex items-center gap-1 tabular-nums">
+              <AlertCircle className="w-3.5 h-3.5" />
+              {dueForWashCount} {dueForWashCount === 1 ? "pronta" : "prontas"} p/ lavar
+            </span>
+          )}
+        </div>
+
+        {reusableInUse.length === 0 ? (
+          <div className="p-4 rounded-xl bg-[var(--surface-2)] text-xs text-[var(--ink-2)]">
+            Nenhuma calça, bermuda ou tricô acumulou usos ainda. Ao clicar em <strong>“Vou usar hoje”</strong>, o contador sobe automaticamente aqui.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {reusableInUse.map(({ piece: p, cur, max }) => {
+              const due = cur >= max;
+              const pct = Math.min(100, Math.round((cur / max) * 100));
+              return (
+                <div
+                  key={p.id}
+                  className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border ${
+                    due
+                      ? "bg-[var(--warn-soft)]/50 border-[var(--warn)]/30"
+                      : "bg-[var(--surface-2)] border-transparent"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onInspectPiece(p.id)}
+                    className="flex items-center gap-2.5 text-left min-w-0 flex-1 cursor-pointer"
+                  >
+                    {photoUrls[p.id] && (
+                      <img
+                        src={photoUrls[p.id]}
+                        alt={p.id}
+                        className="w-9 h-11 object-contain p-0.5 studio-mat rounded-lg shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs font-bold">{p.id}</span>
+                        <span
+                          className={`text-[11px] font-bold tabular-nums ${
+                            due ? "text-[var(--warn)]" : "text-[var(--ink-2)]"
+                          }`}
+                        >
+                          {cur}/{max} usos {due ? "· hora de lavar" : ""}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[var(--ink-2)] truncate">{p.name}</p>
+                      <div className="h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            due ? "bg-[var(--warn)]" : "bg-[var(--accent)]"
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onToggleLaundry(p.id, true)}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        due
+                          ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                          : "bg-[var(--surface-1)] border border-[var(--line)] text-[var(--ink)]"
+                      }`}
+                    >
+                      Cesto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onResetWearSinceWash(p.id)}
+                      title="Zerar contador de usos"
+                      aria-label={`Zerar usos de ${p.id}`}
+                      className="w-8 h-8 rounded-lg hover:bg-[var(--surface-1)] text-[var(--ink-3)] flex items-center justify-center cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Radar de peças encostadas */}

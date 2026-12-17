@@ -63,7 +63,9 @@ export function RapidReviewModal({
     }
   }
 
+  const isCutout = Boolean(current.photo_path && /\.(webp|png)(\?|$)/i.test(current.photo_path));
   const isContain =
+    isCutout ||
     current.fit_mode === "contain" ||
     (current.fit_mode === "auto" && /^[SA]/.test(current.id));
 
@@ -117,7 +119,11 @@ export function RapidReviewModal({
               src={photoUrls[current.id]}
               alt={current.name}
               className={`w-full h-full ${
-                isContain ? "object-contain p-4" : "object-cover object-[center_22%]"
+                isCutout
+                  ? "object-contain p-3 cutout-img"
+                  : isContain
+                    ? "object-contain p-4"
+                    : "object-cover object-[center_22%]"
               }`}
             />
           ) : (

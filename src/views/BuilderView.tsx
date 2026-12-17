@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  BookmarkPlus,
   Check,
   ChevronLeft,
   ChevronRight,
   Dices,
   Image as ImageIcon,
-  Star,
   Trash2,
   Video,
 } from "lucide-react";
 import { PieceTile } from "../components/PieceTile";
+import type { SaveLookDraft } from "../components/SaveLookModal";
 import {
   evaluateOutfit,
   explainIncompatibility,
@@ -28,7 +29,7 @@ interface BuilderViewProps {
   favorites: SavedFavoriteLook[];
   initialSelection: SavedFavoriteLook | null;
   onMarkWorn: (rec: OutfitRec, ctxLabel: string) => void;
-  onSaveFavorite: (fav: SavedFavoriteLook) => void;
+  onSaveToLookbook: (draft: SaveLookDraft) => void;
   onDeleteFavorite: (idx: number) => void;
   onOpenCard: (rec: OutfitRec, subtitle: string, kicker: string) => void;
   onInspectPiece: (id: string) => void;
@@ -41,7 +42,7 @@ export function BuilderView({
   favorites,
   initialSelection,
   onMarkWorn,
-  onSaveFavorite,
+  onSaveToLookbook,
   onDeleteFavorite,
   onOpenCard,
   onInspectPiece,
@@ -158,7 +159,8 @@ export function BuilderView({
     onPick: () => void
   ) {
     const reason = explainIncompatibility(curT, curB, curS, curL, slot, p);
-    const isContain = p.fit_mode === "contain" || (p.fit_mode === "auto" && /^[SA]/.test(p.id));
+    const isCutout = Boolean(p.photo_path && /\.(webp|png)(\?|$)/i.test(p.photo_path));
+    const isContain = isCutout || p.fit_mode === "contain" || (p.fit_mode === "auto" && /^[SA]/.test(p.id));
     const url = photoUrls[p.id];
     return (
       <button
@@ -181,7 +183,13 @@ export function BuilderView({
               src={url}
               alt={p.name}
               loading="lazy"
-              className={`w-full h-full ${isContain ? "object-contain p-1.5" : "object-cover object-[center_22%]"}`}
+              className={`w-full h-full ${
+                isCutout
+                  ? "object-contain p-1 cutout-img"
+                  : isContain
+                    ? "object-contain p-1.5"
+                    : "object-cover object-[center_22%]"
+              }`}
             />
           ) : (
             <div
@@ -246,13 +254,13 @@ export function BuilderView({
               key={vt.piece.id}
               type="button"
               onClick={() => onInspectPiece(vt.piece.id)}
-              className="w-9 h-11 rounded-lg overflow-hidden bg-[var(--surface-2)] shrink-0 border border-[var(--line)]"
+              className="w-9 h-11 rounded-lg overflow-hidden studio-mat shrink-0 border border-[var(--line)]"
             >
               {photoUrls[vt.piece.id] && (
                 <img
                   src={photoUrls[vt.piece.id]}
                   alt={vt.piece.id}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain p-0.5"
                 />
               )}
             </button>
@@ -557,13 +565,20 @@ export function BuilderView({
             <button
               type="button"
               onClick={() => {
-                onSaveFavorite({ T: selT, L: selL, B: selB, S: selS });
-                onNotify("Look salvo nos favoritos!");
+                onSaveToLookbook({
+                  titulo: currentRec?.title || [selT, selB].filter(Boolean).join(" + "),
+                  contexto: "Dia a dia",
+                  cima: selT,
+                  camada: selL ? `${selL} (${curL?.name || ""})` : ev.belt.label,
+                  baixo: selB,
+                  calcado: selS,
+                  motivo: ev.notes[0] || ev.headline,
+                });
               }}
-              className="h-9 px-3 rounded-xl bg-[var(--surface-2)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              className="h-9 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Star className="w-3.5 h-3.5" />
-              <span>Salvar</span>
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              <span>Lookbook</span>
             </button>
           </div>
 

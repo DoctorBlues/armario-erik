@@ -1,16 +1,28 @@
 import { useMemo, useState } from "react";
 import {
+  Camera,
+  Check,
   CheckSquare,
   Image as ImageIcon,
   Layers,
+  Pencil,
   Plus,
   Search,
   Sparkles,
   Square,
   Star,
+  Trash2,
 } from "lucide-react";
-import { countPairingsFor, isMoirePiece, isTop, isTopVideoPiece, recommendBelt } from "../lib/engine";
+import {
+  countPairingsFor,
+  generateOutfitTitle,
+  isMoirePiece,
+  isTop,
+  isTopVideoPiece,
+  recommendBelt,
+} from "../lib/engine";
 import { PieceTile } from "../components/PieceTile";
+import type { SaveLookDraft } from "../components/SaveLookModal";
 import type { Decision, Look, OutfitRec, Piece, SavedFavoriteLook } from "../lib/types";
 
 interface WardrobeViewProps {
@@ -21,6 +33,9 @@ interface WardrobeViewProps {
   onBatchUpdateDecision: (ids: string[], decisao: Decision) => Promise<void>;
   onOpenNewPiece: () => void;
   onOpenRapidReview: () => void;
+  onOpenSaveLook: (draft: SaveLookDraft) => void;
+  onDeleteLook: (id: number) => Promise<void>;
+  onMarkWorn: (rec: OutfitRec, ctxLabel: string) => void;
   onLoadInBuilder: (fav: SavedFavoriteLook) => void;
   onOpenCard: (rec: OutfitRec, subtitle: string, kicker: string) => void;
 }
@@ -33,6 +48,9 @@ export function WardrobeView({
   onBatchUpdateDecision,
   onOpenNewPiece,
   onOpenRapidReview,
+  onOpenSaveLook,
+  onDeleteLook,
+  onMarkWorn,
   onLoadInBuilder,
   onOpenCard,
 }: WardrobeViewProps) {
@@ -45,9 +63,14 @@ export function WardrobeView({
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [lbCtx, setLbCtx] = useState("Todos");
+  const [confirmDeleteLookId, setConfirmDeleteLookId] = useState<number | null>(null);
 
   const byId = useMemo(() => Object.fromEntries(pieces.map((p) => [p.id, p])), [pieces]);
   const pendingCount = pieces.filter((p) => p.decisao === "Revisar" || p.decisao === "Doar").length;
+  const missingPhotos = useMemo(
+    () => pieces.filter((p) => !p.photo_path && p.decisao !== "Doar"),
+    [pieces]
+  );
 
   const cats = ["Todas", "Camisa", "Camiseta", "Moletom/Tricô", "Calça/Bermuda", "Torcida", "Calçado", "Acessório"];
   const fams = useMemo(
@@ -157,7 +180,7 @@ export function WardrobeView({
           </button>
         </div>
 
-        {subtab === "gal" && (
+        {subtab === "gal" ? (
           <button
             type="button"
             onClick={() => {
@@ -173,11 +196,53 @@ export function WardrobeView({
             {selectMode ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
             <span>{selectMode ? "Sair da seleção" : "Editar em lote"}</span>
           </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() =>
+              onOpenSaveLook({
+                titulo: "",
+                contexto: "Consultório",
+                cima: "C17",
+                camada: "",
+                baixo: "P04",
+                calcado: "S07",
+                motivo: "",
+              })
+            }
+            className="h-8 px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Novo look</span>
+          </button>
         )}
       </div>
 
       {subtab === "gal" ? (
         <>
+          {missingPhotos.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-[var(--warn-soft)] border border-[var(--warn)]/20 text-xs">
+              <span className="inline-flex items-center gap-2 font-medium text-[var(--warn)]">
+                <Camera className="w-4 h-4 shrink-0" />
+                <span>
+                  {missingPhotos.length} {missingPhotos.length === 1 ? "peça ainda sem foto" : "peças ainda sem foto"} — toque para fotografar direto do celular:
+                </span>
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {missingPhotos.map((mp) => (
+                  <button
+                    key={mp.id}
+                    type="button"
+                    onClick={() => onInspectPiece(mp.id)}
+                    className="h-7 px-2.5 rounded-full bg-[var(--surface-1)] text-[var(--ink)] font-mono font-bold text-[11px] hover:ring-1 hover:ring-[var(--accent)] cursor-pointer"
+                  >
+                    {mp.id} · {mp.name.split(" ").slice(0, 2).join(" ")}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="studio-card p-3.5 space-y-2.5">
             <div className="flex flex-wrap gap-2">
               <div className="relative flex-1 min-w-[200px]">
@@ -262,7 +327,8 @@ export function WardrobeView({
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
             {filtered.map((p) => {
               const combos = countPairingsFor(pieces, p);
-              const isContain = p.fit_mode === "contain" || (p.fit_mode === "auto" && /^[SA]/.test(p.id));
+              const isCutout = Boolean(p.photo_path && /\.(webp|png)(\?|$)/i.test(p.photo_path));
+              const isContain = isCutout || p.fit_mode === "contain" || (p.fit_mode === "auto" && /^[SA]/.test(p.id));
               const isSel = selectedIds.includes(p.id);
 
               return (
@@ -285,7 +351,11 @@ export function WardrobeView({
                         alt={p.name}
                         loading="lazy"
                         className={`w-full h-full ${
-                          isContain ? "object-contain p-2.5" : "object-cover object-[center_22%]"
+                          isCutout
+                            ? "object-contain p-1.5 cutout-img"
+                            : isContain
+                              ? "object-contain p-2.5"
+                              : "object-cover object-[center_22%]"
                         }`}
                       />
                     ) : (
@@ -449,15 +519,71 @@ export function WardrobeView({
                   );
                 }
 
+                const lookTitle =
+                  (l.titulo || "").trim() ||
+                  (t && b ? generateOutfitTitle(t, b, ly) : pcs.map((x) => x.piece.id).join(" + "));
+
+                const openEditLook = () =>
+                  onOpenSaveLook({
+                    id: l.id,
+                    titulo: lookTitle,
+                    contexto: l.contexto,
+                    cima: l.cima,
+                    camada: l.camada,
+                    baixo: l.baixo,
+                    calcado: l.calcado,
+                    motivo: l.motivo,
+                  });
+
                 return (
-                  <article key={idx} className="studio-card p-4 flex flex-col gap-3">
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
-                        Look curado · {l.contexto}
-                      </p>
-                      <h3 className="font-serif text-lg font-semibold mt-0.5">
-                        {pcs.map((x) => x.piece.id).join(" + ")}
-                      </h3>
+                  <article key={l.id ?? idx} className="studio-card p-4 flex flex-col gap-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                          Lookbook · {l.contexto}
+                        </p>
+                        <h3 className="font-serif text-lg font-semibold mt-0.5 leading-snug">
+                          {lookTitle}
+                        </h3>
+                        <p className="font-mono text-[11px] text-[var(--ink-3)] mt-0.5">
+                          {pcs.map((x) => x.piece.id).join(" + ")}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={openEditLook}
+                          title="Editar look"
+                          aria-label="Editar look"
+                          className="w-7 h-7 rounded-lg hover:bg-[var(--surface-2)] text-[var(--ink-2)] flex items-center justify-center cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        {typeof l.id === "number" && (
+                          confirmDeleteLookId === l.id ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await onDeleteLook(l.id!);
+                                setConfirmDeleteLookId(null);
+                              }}
+                              className="h-7 px-2 rounded-lg bg-[var(--bad)] text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Excluir?
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteLookId(l.id!)}
+                              title="Remover do Lookbook"
+                              aria-label="Remover do Lookbook"
+                              className="w-7 h-7 rounded-lg hover:bg-[var(--bad-soft)] text-[var(--ink-3)] hover:text-[var(--bad)] flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )
+                        )}
+                      </div>
                     </div>
 
                     <div className={`grid gap-2 ${pcs.length === 4 ? "grid-cols-2 sm:grid-cols-4 md:grid-cols-2" : "grid-cols-3"}`}>
@@ -477,10 +603,43 @@ export function WardrobeView({
                         <strong>Detalhe:</strong> {l.camada}
                       </div>
                     )}
-                    <p className="text-xs text-[var(--ink-2)]">{l.motivo}</p>
+                    {l.motivo && <p className="text-xs text-[var(--ink-2)]">{l.motivo}</p>}
 
                     {t && b && s && (
                       <div className="flex gap-2 mt-auto pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const belt = recommendBelt(t, b, s, ly);
+                            onMarkWorn(
+                              {
+                                t,
+                                layer: ly,
+                                b,
+                                s,
+                                ev: {
+                                  ok: true,
+                                  status: "ok",
+                                  headline: "Lookbook",
+                                  score: 90,
+                                  issues: [],
+                                  warnings: [],
+                                  notes: [l.motivo],
+                                  belt,
+                                  videoSafe: true,
+                                  layerTip: l.camada,
+                                },
+                                tip: l.camada,
+                                title: lookTitle,
+                              },
+                              l.contexto
+                            );
+                          }}
+                          className="flex-1 h-9 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Usar hoje</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -491,10 +650,10 @@ export function WardrobeView({
                               S: s.id,
                             })
                           }
-                          className="flex-1 h-9 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          title="Abrir no Montador"
+                          className="h-9 px-3 rounded-xl bg-[var(--surface-2)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Layers className="w-3.5 h-3.5" />
-                          <span>Montador</span>
                         </button>
                         <button
                           type="button"
@@ -509,7 +668,7 @@ export function WardrobeView({
                                 ev: {
                                   ok: true,
                                   status: "ok",
-                                  headline: "Look curado",
+                                  headline: "Lookbook",
                                   score: 90,
                                   issues: [],
                                   warnings: [],
@@ -519,7 +678,7 @@ export function WardrobeView({
                                   layerTip: l.camada,
                                 },
                                 tip: l.camada,
-                                title: l.contexto,
+                                title: lookTitle,
                               },
                               l.motivo,
                               `LOOKBOOK / ${l.contexto}`

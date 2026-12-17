@@ -337,14 +337,14 @@ export function WeekPackView({
                             key={p.id}
                             type="button"
                             onClick={() => onInspectPiece(p.id)}
-                            className="aspect-[3/4] rounded-lg overflow-hidden bg-[var(--surface-2)] cursor-pointer"
+                            className="aspect-[3/4] rounded-lg overflow-hidden studio-mat cursor-pointer"
                             title={`${p.id} · ${p.name}`}
                           >
                             {photoUrls[p.id] ? (
                               <img
                                 src={photoUrls[p.id]}
                                 alt={p.id}
-                                className="w-full h-full object-cover"
+                                className="w-full h-full object-contain p-1 cutout-img"
                               />
                             ) : (
                               <div className="w-full h-full" style={{ backgroundColor: p.hex }} />
@@ -530,7 +530,7 @@ export function WeekPackView({
                             <img
                               src={photoUrls[p.id]}
                               alt={p.id}
-                              className="w-8 h-10 object-cover rounded-md shrink-0"
+                              className="w-8 h-10 object-contain p-0.5 studio-mat rounded-md shrink-0"
                             />
                           )}
                           <span className="text-xs">
@@ -565,13 +565,13 @@ export function WeekPackView({
                           key={p.id}
                           type="button"
                           onClick={() => onInspectPiece(p.id)}
-                          className="aspect-[3/4] rounded-lg overflow-hidden bg-[var(--surface-1)] cursor-pointer"
+                          className="aspect-[3/4] rounded-lg overflow-hidden studio-mat cursor-pointer"
                         >
                           {photoUrls[p.id] && (
                             <img
                               src={photoUrls[p.id]}
                               alt={p.id}
-                              className="w-full h-full object-cover"
+                              className="w-full h-full object-contain p-1 cutout-img"
                             />
                           )}
                         </button>

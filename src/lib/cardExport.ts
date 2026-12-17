@@ -55,7 +55,7 @@ function drawCoverImage(
   let dw: number, dh: number, dx: number, dy: number;
 
   if (contain) {
-    const pad = 18;
+    const pad = 16;
     const cw = w - pad * 2;
     const ch = h - pad * 2;
     const cr = cw / ch;
@@ -68,6 +68,9 @@ function drawCoverImage(
     }
     dx = x + (w - dw) / 2;
     dy = y + (h - dh) / 2;
+    ctx.shadowColor = "rgba(23, 26, 22, 0.14)";
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 8;
   } else if (ir > br) {
     dh = h;
     dw = h * ir;
@@ -197,7 +200,8 @@ export async function renderEditorialLookCard({
     ctx.stroke();
 
     const inset = 14;
-    const contain = p.fit_mode === "contain" || (p.fit_mode === "auto" && (/^[SA]/.test(p.id)));
+    const isCutout = Boolean(p.photo_path && /\.(webp|png)(\?|$)/i.test(p.photo_path));
+    const contain = isCutout || p.fit_mode === "contain" || (p.fit_mode === "auto" && (/^[SA]/.test(p.id)));
     if (im) {
       drawCoverImage(ctx, im, s.x + inset, s.y + inset, s.w - inset * 2, s.h - inset * 2, 12, contain);
     } else {

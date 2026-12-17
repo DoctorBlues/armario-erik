@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Activity,
+  BookmarkPlus,
   Check,
   ChevronDown,
   CloudRain,
@@ -8,14 +9,17 @@ import {
   Image as ImageIcon,
   Layers,
   Moon,
+  Pin,
   RefreshCw,
   SlidersHorizontal,
   Stethoscope,
   Thermometer,
   Trophy,
   Video,
+  X,
 } from "lucide-react";
 import { PieceTile } from "../components/PieceTile";
+import type { SaveLookDraft } from "../components/SaveLookModal";
 import {
   CONTEXT_HINTS,
   CONTEXT_LABELS,
@@ -25,7 +29,7 @@ import {
   type Piece,
   type WeatherBand,
 } from "../lib/types";
-import { quickSwapPiece, recommendDaily } from "../lib/engine";
+import { quickSwapPiece, recommendWithAnchor } from "../lib/engine";
 
 interface TodayViewProps {
   pieces: Piece[];
@@ -36,10 +40,14 @@ interface TodayViewProps {
   liveTemp: string;
   liveSummary: string;
   todayForecast: ForecastDay | null;
+  anchorId: string | null;
+  onChangeAnchor: (id: string | null) => void;
+  onOpenAnchorPicker: () => void;
   onChangeWeather: (w: WeatherBand) => void;
   onToggleRain: () => void;
   onRefreshWeather: () => void;
   onMarkWorn: (rec: OutfitRec, ctxLabel: string) => void;
+  onSaveToLookbook: (draft: SaveLookDraft) => void;
   onEditInBuilder: (rec: OutfitRec) => void;
   onOpenCard: (rec: OutfitRec, subtitle: string, kicker: string) => void;
   onInspectPiece: (id: string) => void;
@@ -64,10 +72,14 @@ export function TodayView({
   liveTemp,
   liveSummary,
   todayForecast,
+  anchorId,
+  onChangeAnchor,
+  onOpenAnchorPicker,
   onChangeWeather,
   onToggleRain,
   onRefreshWeather,
   onMarkWorn,
+  onSaveToLookbook,
   onEditInBuilder,
   onOpenCard,
   onInspectPiece,
@@ -80,16 +92,19 @@ export function TodayView({
   const [seed, setSeed] = useState(0);
   const [popover, setPopover] = useState<"weather" | "filters" | null>(null);
   const [recs, setRecs] = useState<OutfitRec[]>([]);
+  const [relaxedNotice, setRelaxedNotice] = useState<string | null>(null);
+
+  const anchorPiece = anchorId ? pieces.find((p) => p.id === anchorId) || null : null;
 
   useEffect(() => {
-    setRecs(
-      recommendDaily(
-        pieces,
-        { ctx, weather, rain, jaleco, cleanOnly, hideReview, recentIds, seedOffset: seed },
-        3
-      )
+    const res = recommendWithAnchor(
+      pieces,
+      { ctx, weather, rain, jaleco, cleanOnly, hideReview, recentIds, seedOffset: seed, anchorId },
+      3
     );
-  }, [pieces, ctx, weather, rain, jaleco, cleanOnly, hideReview, recentIds, seed]);
+    setRecs(res.recs);
+    setRelaxedNotice(res.relaxedNotice);
+  }, [pieces, ctx, weather, rain, jaleco, cleanOnly, hideReview, recentIds, seed, anchorId]);
 
   function handleQuickSwap(recIdx: number, slot: "t" | "layer" | "b" | "s") {
     const cur = recs[recIdx];
@@ -185,6 +200,31 @@ export function TodayView({
               </span>
               <ChevronDown className="w-3.5 h-3.5 opacity-60" />
             </button>
+
+            <button
+              type="button"
+              onClick={onOpenAnchorPicker}
+              className={`h-8 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border transition ${
+                anchorPiece
+                  ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
+                  : "bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border-transparent text-[var(--ink)]"
+              }`}
+            >
+              <Pin className="w-3.5 h-3.5" />
+              <span>{anchorPiece ? `Peça fixa: ${anchorPiece.id}` : "Usar peça específica"}</span>
+            </button>
+
+            {anchorPiece && (
+              <button
+                type="button"
+                onClick={() => onChangeAnchor(null)}
+                title="Soltar peça fixa"
+                className="h-8 px-2.5 rounded-full bg-[var(--bad-soft)] text-[var(--bad)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Soltar</span>
+              </button>
+            )}
 
             {ctx === "video" && (
               <button
@@ -288,6 +328,48 @@ export function TodayView({
         </div>
       </div>
 
+      {/* Anchor Piece Notice */}
+      {anchorPiece && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/20 text-xs">
+          <div className="flex items-center gap-2.5">
+            {photoUrls[anchorPiece.id] && (
+              <img
+                src={photoUrls[anchorPiece.id]}
+                alt={anchorPiece.id}
+                className="w-7 h-9 rounded-md object-contain bg-[var(--surface-1)] p-0.5 shrink-0"
+              />
+            )}
+            <div>
+              <p className="font-semibold text-[var(--ink)]">
+                Montando looks em volta de <span className="font-mono text-[var(--accent)]">{anchorPiece.id}</span> · {anchorPiece.name}
+                {anchorPiece.in_laundry && (
+                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[var(--bad)] text-white text-[10px]">
+                    No cesto
+                  </span>
+                )}
+              </p>
+              {relaxedNotice && <p className="text-[var(--ink-2)] mt-0.5">{relaxedNotice}</p>}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenAnchorPicker}
+              className="h-7 px-2.5 rounded-lg bg-[var(--surface-1)] text-[var(--ink)] font-semibold cursor-pointer"
+            >
+              Trocar peça
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeAnchor(null)}
+              className="h-7 px-2.5 rounded-lg bg-[var(--surface-1)] text-[var(--ink-2)] font-semibold cursor-pointer"
+            >
+              Limpar
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Thermal Amplitude Notice */}
       {showAmplitude && todayForecast && (
         <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[var(--warn-soft)] text-[var(--warn)] text-xs font-medium">
@@ -357,9 +439,9 @@ export function TodayView({
                       key={tile.slot}
                       piece={tile.piece}
                       photoUrl={photoUrls[tile.piece.id]}
-                      slotLabel={tile.label}
+                      slotLabel={tile.piece.id === anchorId ? `${tile.label} · Fixa` : tile.label}
                       onInspect={onInspectPiece}
-                      onQuickSwap={() => handleQuickSwap(idx, tile.slot)}
+                      onQuickSwap={tile.piece.id === anchorId ? undefined : () => handleQuickSwap(idx, tile.slot)}
                     />
                   ))}
                 </div>
@@ -396,9 +478,29 @@ export function TodayView({
                   </button>
                   <button
                     type="button"
+                    onClick={() =>
+                      onSaveToLookbook({
+                        titulo: r.title,
+                        contexto: CONTEXT_LABELS[ctx],
+                        cima: r.t.id,
+                        camada: r.layer ? `${r.layer.id} (${r.layer.name})` : r.ev.belt.label,
+                        baixo: r.b.id,
+                        calcado: r.s.id,
+                        motivo: r.tip || r.ev.notes[0] || "",
+                      })
+                    }
+                    title="Salvar no Lookbook"
+                    aria-label="Salvar no Lookbook"
+                    className="h-9 px-2.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center justify-center cursor-pointer text-[var(--ink)]"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onEditInBuilder(r)}
                     title="Abrir no Montador"
-                    className="h-9 px-3 rounded-xl hover:bg-[var(--surface-2)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer text-[var(--ink-2)]"
+                    aria-label="Abrir no Montador"
+                    className="h-9 px-2.5 rounded-xl hover:bg-[var(--surface-2)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer text-[var(--ink-2)]"
                   >
                     <Layers className="w-3.5 h-3.5" />
                   </button>

@@ -53,6 +53,7 @@ export interface Piece {
 export interface Look {
   id?: number;
   user_id?: string;
+  titulo?: string;
   contexto: string;
   cima: string;
   baixo: string;
@@ -94,6 +95,7 @@ export interface UserState {
   triage_done: Record<string, boolean>;
   bought: Record<string, boolean>;
   pack_checked: Record<string, boolean>;
+  wear_since_wash: Record<string, number>;
 }
 
 export interface OutfitEvaluation {

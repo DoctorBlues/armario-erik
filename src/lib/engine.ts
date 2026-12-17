@@ -369,14 +369,87 @@ export function explainIncompatibility(
   return null;
 }
 
+const FEM_COLOR_MAP: Record<string, string> = {
+  preto: "preta",
+  branco: "branca",
+  cru: "crua",
+  amarelo: "amarela",
+  vermelho: "vermelha",
+  roxo: "roxa",
+  escuro: "escura",
+  claro: "clara",
+  "médio": "média",
+};
+
+export function inflectColor(color: string, gender: "m" | "f"): string {
+  const c = (color || "").trim();
+  if (!c || gender === "m") return c;
+  if (c.includes("/")) {
+    return c
+      .split("/")
+      .map((part) => inflectColor(part.trim(), "f"))
+      .join("/");
+  }
+  const low = c.toLowerCase();
+  if (FEM_COLOR_MAP[low]) return FEM_COLOR_MAP[low];
+  // Compound phrases like "azul-claro", "rosa-claro", "amarelo claro", "azul vivo", "off-white", "jeans médio" stay invariable in PT-BR
+  return c;
+}
+
+export function maxWearsBeforeWash(p?: Piece | null, wornAsLayer = false): number | null {
+  if (!p) return null;
+  if (isShoe(p) || p.cat === "Acessório") return null;
+  if (p.cat === "3ª Camada") return 6;
+  if (wornAsLayer) return 3;
+  if (p.cat === "Moletom/Tricô" || isSweater(p)) return 3;
+  if (isBermuda(p)) return 2;
+  if (isBottom(p)) return p.fam === "jeans" ? 4 : 3;
+  return 1;
+}
+
 export function generateOutfitTitle(t: Piece, b: Piece, layer?: Piece | null): string {
   const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
-  const topShort = t.cat.startsWith("Camisa") ? "Camisa" : t.cat;
-  const botShort = b.cat === "Bermuda" ? "Bermuda" : b.fam === "jeans" ? "Jeans" : "Calça";
-  const topLabel = `${topShort} ${t.color || t.id}`;
-  const botLabel = `${botShort} ${b.color?.replace(/^jeans\s*/i, "") || b.id}`.trim();
+
+  const topIsMasc = isSweater(t) || t.cat === "Moletom/Tricô";
+  const topShort = t.cat.startsWith("Camisa")
+    ? "Camisa"
+    : topIsMasc
+      ? /tricô/i.test(t.name)
+        ? "Tricô"
+        : "Moletom"
+      : t.cat === "Torcida"
+        ? "Camisa"
+        : t.cat;
+  const topGender: "m" | "f" = topIsMasc ? "m" : "f";
+  const topColor = inflectColor(t.color || t.id, topGender);
+  const topLabel = `${topShort} ${topColor}`.trim();
+
+  let botLabel: string;
+  if (b.cat === "Bermuda") {
+    if (b.fam === "jeans" || /^jeans/i.test(b.color || "")) {
+      botLabel = "Bermuda jeans";
+    } else {
+      botLabel = `Bermuda ${inflectColor(b.color || b.id, "f")}`;
+    }
+  } else if (b.fam === "jeans") {
+    const shade = (b.color || "").replace(/^jeans\s*/i, "").trim();
+    botLabel = shade ? `Jeans ${shade}` : "Jeans";
+  } else {
+    botLabel = `Calça ${inflectColor(b.color || b.id, "f")}`;
+  }
+
   if (layer) {
-    const layerLabel = isSweater(layer) ? `Tricô ${layer.color}` : `${layer.cat} ${layer.color}`;
+    const layerIsFem = layer.cat.startsWith("Camisa") || layer.cat === "3ª Camada";
+    const layerShort = isSweater(layer)
+      ? /moletom/i.test(layer.name)
+        ? "Moletom"
+        : "Tricô"
+      : layer.cat === "3ª Camada"
+        ? "Jaqueta"
+        : layer.cat.startsWith("Camisa")
+          ? "Sobrecamisa"
+          : layer.cat;
+    const layerLabel = `${layerShort} ${inflectColor(layer.color || layer.id, layerIsFem ? "f" : "m")}`.trim();
     return `${cap(topLabel)} + ${layerLabel}`;
   }
   return `${cap(topLabel)} + ${botLabel}`;
@@ -497,6 +570,8 @@ export interface RecommendOpts {
   hideReview?: boolean;
   recentIds?: string[];
   seedOffset?: number;
+  anchorId?: string | null;
+  relaxContextForAnchor?: boolean;
 }
 
 export function buildCandidatePool(pieces: Piece[], opts: RecommendOpts): OutfitRec[] {
@@ -509,10 +584,14 @@ export function buildCandidatePool(pieces: Piece[], opts: RecommendOpts): Outfit
     hideReview = true,
     recentIds = [],
     seedOffset = 0,
+    anchorId = null,
+    relaxContextForAnchor = false,
   } = opts;
 
+  const anchor = anchorId ? pieces.find((p) => p.id === anchorId) || null : null;
   const recentSet = new Set(recentIds);
   const allowPiece = (p: Piece) => {
+    if (anchor && p.id === anchor.id) return true;
     if (p.decisao === "Doar") return false;
     if (hideReview && p.decisao === "Revisar") return false;
     if (cleanOnly && p.in_laundry) return false;
@@ -520,12 +599,32 @@ export function buildCandidatePool(pieces: Piece[], opts: RecommendOpts): Outfit
     return true;
   };
 
-  const tops = pieces.filter((p) => isBaseTop(p) && allowPiece(p));
-  const bottoms = pieces.filter((p) => isBottom(p) && allowPiece(p));
-  const shoes = pieces.filter((p) => isShoe(p) && allowPiece(p));
+  let tops = pieces.filter((p) => isBaseTop(p) && allowPiece(p));
+  let bottoms = pieces.filter((p) => isBottom(p) && allowPiece(p));
+  let shoes = pieces.filter((p) => isShoe(p) && allowPiece(p));
   const availLayers = pieces.filter((p) => isLayer(p) && allowPiece(p));
-  const layers: (Piece | null)[] =
+  let layers: (Piece | null)[] =
     weather === "calor" ? [null] : weather === "frio" ? availLayers : [null, ...availLayers];
+
+  if (anchor) {
+    if (isBottom(anchor)) {
+      bottoms = [anchor];
+    } else if (isShoe(anchor)) {
+      shoes = [anchor];
+    } else if (isLayer(anchor) && !isBaseTop(anchor)) {
+      layers = [anchor];
+      if (isSweater(anchor) && !tops.some((x) => x.id === anchor.id)) {
+        // Also allow wearing the sweater solo if weather permits
+        tops = [...tops, anchor];
+        layers = [anchor, null];
+      }
+    } else if (isBaseTop(anchor) && !isLayer(anchor)) {
+      tops = [anchor];
+    } else if (isBaseTop(anchor) && isLayer(anchor)) {
+      // Piece like C14/C25 can be either base top OR 2nd layer
+      if (!layers.some((x) => x?.id === anchor.id)) layers = [anchor, ...layers];
+    }
+  }
 
   const candidates: OutfitRec[] = [];
 
@@ -533,9 +632,23 @@ export function buildCandidatePool(pieces: Piece[], opts: RecommendOpts): Outfit
     const layerChoices = weather === "frio" && isSweater(t) ? [null] : layers;
     for (const layer of layerChoices) {
       if (layer && t.id === layer.id) continue;
+      if (anchor) {
+        const hasAnchor =
+          t.id === anchor.id ||
+          layer?.id === anchor.id ||
+          (isBottom(anchor) && bottoms[0]?.id === anchor.id) ||
+          (isShoe(anchor) && shoes[0]?.id === anchor.id);
+        if (!hasAnchor) continue;
+      }
       for (const b of bottoms) {
         for (const s of shoes) {
-          if (!matchesContext(t, b, s, layer, ctx, weather, rain, jaleco)) continue;
+          if (relaxContextForAnchor) {
+            const evCheck = evaluateOutfit(t, b, s, layer);
+            if (!evCheck.ok) continue;
+            if (rain && (s.id === "S02" || ["P14", "P07", "P01"].includes(b.id))) continue;
+          } else {
+            if (!matchesContext(t, b, s, layer, ctx, weather, rain, jaleco)) continue;
+          }
           const ev = evaluateOutfit(t, b, s, layer);
           let rank = ev.score;
           if (ctx === "video" && isTopVideoPiece(t)) rank += 16;
@@ -574,7 +687,7 @@ export function buildCandidatePool(pieces: Piece[], opts: RecommendOpts): Outfit
     }
   }
 
-  if (candidates.length === 0 && weather === "frio") {
+  if (candidates.length === 0 && weather === "frio" && !anchor) {
     const sweaters = pieces.filter((p) => isSweater(p) && allowPiece(p));
     for (const t of sweaters) {
       for (const b of bottoms) {
@@ -606,31 +719,73 @@ export function recommendDaily(pieces: Piece[], opts: RecommendOpts, count = 3):
   const usedTops = new Set<string>();
   const usedBottoms = new Set<string>();
   const usedLayers = new Set<string>();
+  const usedShoes = new Set<string>();
+  const anchorId = opts.anchorId || null;
 
-  // First pass: diversify tops, bottoms, and layers (prevents 3x identical sweater across row)
+  // First pass: diversify slots that are NOT pinned by anchorId
   for (const c of pool) {
     if (picked.length >= count) break;
-    if (usedTops.has(c.t.id)) continue;
+    if (c.t.id !== anchorId && usedTops.has(c.t.id)) continue;
     const layerKey = c.layer ? c.layer.id : "__none__";
-    if (usedLayers.has(layerKey) && pool.some((x) => !usedTops.has(x.t.id) && !usedLayers.has(x.layer ? x.layer.id : "__none__"))) {
+    if (
+      c.layer?.id !== anchorId &&
+      usedLayers.has(layerKey) &&
+      pool.some((x) => (x.t.id === anchorId || !usedTops.has(x.t.id)) && !usedLayers.has(x.layer ? x.layer.id : "__none__"))
+    ) {
       continue;
     }
-    if (picked.length < 2 && usedBottoms.has(c.b.id) && pool.length > 20) continue;
+    if (c.b.id !== anchorId && picked.length < 2 && usedBottoms.has(c.b.id) && pool.length > 12) continue;
+    if (anchorId && c.t.id === anchorId && usedBottoms.has(c.b.id) && pool.some((x) => !usedBottoms.has(x.b.id))) {
+      continue;
+    }
+    if (anchorId && c.b.id === anchorId && usedTops.has(c.t.id)) continue;
+    if (anchorId && c.s.id !== anchorId && picked.length >= 1 && usedShoes.has(c.s.id) && pool.some((x) => !usedTops.has(x.t.id) && !usedShoes.has(x.s.id))) {
+      continue;
+    }
     picked.push(c);
     usedTops.add(c.t.id);
     usedBottoms.add(c.b.id);
     usedLayers.add(layerKey);
+    usedShoes.add(c.s.id);
   }
 
   // Fallback pass
   for (const c of pool) {
     if (picked.length >= count) break;
-    if (picked.some((x) => x.t.id === c.t.id && x.b.id === c.b.id && (x.layer?.id || "") === (c.layer?.id || ""))) {
+    if (
+      picked.some(
+        (x) =>
+          x.t.id === c.t.id &&
+          x.b.id === c.b.id &&
+          x.s.id === c.s.id &&
+          (x.layer?.id || "") === (c.layer?.id || "")
+      )
+    ) {
       continue;
     }
     picked.push(c);
   }
   return picked;
+}
+
+export function recommendWithAnchor(
+  pieces: Piece[],
+  opts: RecommendOpts,
+  count = 3
+): { recs: OutfitRec[]; relaxedNotice: string | null } {
+  const strict = recommendDaily(pieces, opts, count);
+  if (strict.length > 0 || !opts.anchorId) {
+    return { recs: strict, relaxedNotice: null };
+  }
+  const anchor = pieces.find((p) => p.id === opts.anchorId);
+  const relaxed = recommendDaily(pieces, { ...opts, relaxContextForAnchor: true }, count);
+  if (relaxed.length > 0 && anchor) {
+    return {
+      recs: relaxed,
+      relaxedNotice: `${anchor.id} não entra nos filtros estritos de contexto/clima atual — mostramos as melhores combinações válidas em volta dela.`,
+    };
+  }
+  return { recs: [], relaxedNotice: null };
 }
 
 export function quickSwapPiece(
@@ -1050,5 +1205,65 @@ export function countValidCombinations(pieces: Piece[]): number {
 export function countPairingsFor(pieces: Piece[], piece: Piece): number | null {
   if (isTop(piece)) return pieces.filter((b) => isBottom(b) && b.decisao !== "Doar" && evalTB(piece, b).ok).length;
   if (isBottom(piece)) return pieces.filter((t) => isTop(t) && t.decisao !== "Doar" && evalTB(t, piece).ok).length;
+  if (isShoe(piece)) return pieces.filter((b) => isBottom(b) && b.decisao !== "Doar" && evalShoe(null, b, piece, null).ok).length;
   return null;
+}
+
+export function getBestMatchesForPiece(pieces: Piece[], piece: Piece, limit = 6): Piece[] {
+  const active = pieces.filter((p) => p.id !== piece.id && p.decisao !== "Doar");
+  const defaultShoe = active.find((p) => p.id === "S07") || active.find(isShoe) || null;
+
+  if (isBaseTop(piece)) {
+    return active
+      .filter((b) => isBottom(b) && evalTB(piece, b).ok)
+      .map((b) => ({
+        piece: b,
+        score: evaluateOutfit(piece, b, defaultShoe, null).score + (b.decisao === "Manter" ? 6 : 0),
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((x) => x.piece);
+  }
+
+  if (isLayer(piece)) {
+    const defaultBottom = active.find((p) => p.id === "P04") || active.find(isBottom) || null;
+    return active
+      .filter((t) => isBaseTop(t) && !isSweater(t) && t.fam !== "torcida" && evalLayer(t, piece, defaultBottom).ok)
+      .map((t) => ({
+        piece: t,
+        score: evaluateOutfit(t, defaultBottom, defaultShoe, piece).score + (t.decisao === "Manter" ? 6 : 0),
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((x) => x.piece);
+  }
+
+  if (isBottom(piece)) {
+    return active
+      .filter((t) => isBaseTop(t) && t.fam !== "torcida" && evalTB(t, piece).ok)
+      .map((t) => ({
+        piece: t,
+        score:
+          evaluateOutfit(t, piece, defaultShoe, null).score +
+          (t.decisao === "Manter" ? 6 : 0) +
+          (t.pat === "liso" ? 3 : 0),
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((x) => x.piece);
+  }
+
+  if (isShoe(piece)) {
+    return active
+      .filter((b) => isBottom(b) && evalShoe(null, b, piece, null).ok)
+      .map((b) => ({
+        piece: b,
+        score: (b.decisao === "Manter" ? 10 : 0) + (5 - Math.abs(b.form - piece.form)) * 4,
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((x) => x.piece);
+  }
+
+  return [];
 }
