@@ -56,7 +56,7 @@ interface TodayViewProps {
 
 const CTX_ITEMS: { key: ContextKey; label: string; icon: typeof Stethoscope }[] = [
   { key: "consultorio", label: "Consultório", icon: Stethoscope },
-  { key: "uti", label: "Trajeto UTI", icon: Activity },
+  { key: "uti", label: "Plantão / Hospital", icon: Activity },
   { key: "video", label: "Vídeo", icon: Video },
   { key: "dia", label: "Dia a dia", icon: Coffee },
   { key: "noite", label: "Noite", icon: Moon },

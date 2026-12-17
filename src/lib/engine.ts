@@ -713,58 +713,117 @@ export function buildCandidatePool(pieces: Piece[], opts: RecommendOpts): Outfit
   return candidates;
 }
 
+export function normalizeSearch(text: string): string {
+  return (text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+export function matchesSearchQuery(haystack: string, query: string): boolean {
+  const q = normalizeSearch(query);
+  if (!q) return true;
+  const hay = normalizeSearch(haystack);
+  return q.split(/\s+/).every((token) => hay.includes(token));
+}
+
 export function recommendDaily(pieces: Piece[], opts: RecommendOpts, count = 3): OutfitRec[] {
   const pool = buildCandidatePool(pieces, opts);
+  if (pool.length === 0) return [];
+
   const picked: OutfitRec[] = [];
   const usedTops = new Set<string>();
   const usedBottoms = new Set<string>();
   const usedLayers = new Set<string>();
   const usedShoes = new Set<string>();
   const anchorId = opts.anchorId || null;
+  const anchor = anchorId ? pieces.find((p) => p.id === anchorId) || null : null;
 
-  // First pass: diversify slots that are NOT pinned by anchorId
-  for (const c of pool) {
-    if (picked.length >= count) break;
-    if (c.t.id !== anchorId && usedTops.has(c.t.id)) continue;
-    const layerKey = c.layer ? c.layer.id : "__none__";
-    if (
-      c.layer?.id !== anchorId &&
-      usedLayers.has(layerKey) &&
-      pool.some((x) => (x.t.id === anchorId || !usedTops.has(x.t.id)) && !usedLayers.has(x.layer ? x.layer.id : "__none__"))
-    ) {
-      continue;
+  const distinctShoesInPool = new Set(pool.map((c) => c.s.id)).size;
+  const hasLayerlessInPool = pool.some((c) => !c.layer);
+  const anchorForcesLayer = Boolean(anchor && isLayer(anchor) && !isBaseTop(anchor));
+  const wantLayerlessSlot =
+    opts.weather === "ameno" && hasLayerlessInPool && !anchorForcesLayer && count >= 2;
+
+  const pickBest = (predicate: (c: OutfitRec) => boolean): OutfitRec | null => {
+    for (const c of pool) {
+      if (
+        picked.some(
+          (x) =>
+            x.t.id === c.t.id &&
+            x.b.id === c.b.id &&
+            x.s.id === c.s.id &&
+            (x.layer?.id || "") === (c.layer?.id || "")
+        )
+      ) {
+        continue;
+      }
+      if (predicate(c)) return c;
     }
-    if (c.b.id !== anchorId && picked.length < 2 && usedBottoms.has(c.b.id) && pool.length > 12) continue;
-    if (anchorId && c.t.id === anchorId && usedBottoms.has(c.b.id) && pool.some((x) => !usedBottoms.has(x.b.id))) {
-      continue;
+    return null;
+  };
+
+  for (let slotIdx = 0; slotIdx < count; slotIdx++) {
+    const needNoLayerNow =
+      wantLayerlessSlot &&
+      slotIdx === 1 &&
+      !picked.some((x) => !x.layer);
+
+    const preferFreshShoe =
+      distinctShoesInPool >= 2 &&
+      (!anchor || !isShoe(anchor)) &&
+      usedShoes.size < Math.min(count, distinctShoesInPool);
+
+    const preferFreshTop = !anchor || !isBaseTop(anchor) || isLayer(anchor);
+    const preferFreshBottom = !anchor || !isBottom(anchor);
+
+    const checks: Array<(c: OutfitRec) => boolean> = [
+      // Tier 1: strict diversity across top, bottom, layer, shoe (+ reserved layerless slot in ameno)
+      (c) => {
+        if (needNoLayerNow && c.layer) return false;
+        if (preferFreshTop && c.t.id !== anchorId && usedTops.has(c.t.id)) return false;
+        if (preferFreshShoe && usedShoes.has(c.s.id)) return false;
+        const lKey = c.layer ? c.layer.id : "__none__";
+        if (c.layer?.id !== anchorId && usedLayers.has(lKey)) return false;
+        if (preferFreshBottom && slotIdx < 2 && usedBottoms.has(c.b.id) && pool.length > 12) return false;
+        return true;
+      },
+      // Tier 2: allow reusing bottom/layer if needed, still enforce layerless slot + fresh shoe + fresh top
+      (c) => {
+        if (needNoLayerNow && c.layer) return false;
+        if (preferFreshTop && c.t.id !== anchorId && usedTops.has(c.t.id)) return false;
+        if (preferFreshShoe && usedShoes.has(c.s.id)) return false;
+        return true;
+      },
+      // Tier 3: enforce layerless slot + fresh shoe (even if top repeats when anchor is top)
+      (c) => {
+        if (needNoLayerNow && c.layer) return false;
+        if (preferFreshShoe && usedShoes.has(c.s.id)) return false;
+        return true;
+      },
+      // Tier 4: enforce layerless slot alone
+      (c) => (needNoLayerNow ? !c.layer : true),
+      // Tier 5: any distinct top
+      (c) => c.t.id === anchorId || !usedTops.has(c.t.id),
+      // Tier 6: any remaining non-duplicate combo
+      () => true,
+    ];
+
+    let chosen: OutfitRec | null = null;
+    for (const pred of checks) {
+      chosen = pickBest(pred);
+      if (chosen) break;
     }
-    if (anchorId && c.b.id === anchorId && usedTops.has(c.t.id)) continue;
-    if (anchorId && c.s.id !== anchorId && picked.length >= 1 && usedShoes.has(c.s.id) && pool.some((x) => !usedTops.has(x.t.id) && !usedShoes.has(x.s.id))) {
-      continue;
-    }
-    picked.push(c);
-    usedTops.add(c.t.id);
-    usedBottoms.add(c.b.id);
-    usedLayers.add(layerKey);
-    usedShoes.add(c.s.id);
+    if (!chosen) break;
+
+    picked.push(chosen);
+    usedTops.add(chosen.t.id);
+    usedBottoms.add(chosen.b.id);
+    usedLayers.add(chosen.layer ? chosen.layer.id : "__none__");
+    usedShoes.add(chosen.s.id);
   }
 
-  // Fallback pass
-  for (const c of pool) {
-    if (picked.length >= count) break;
-    if (
-      picked.some(
-        (x) =>
-          x.t.id === c.t.id &&
-          x.b.id === c.b.id &&
-          x.s.id === c.s.id &&
-          (x.layer?.id || "") === (c.layer?.id || "")
-      )
-    ) {
-      continue;
-    }
-    picked.push(c);
-  }
   return picked;
 }
 
@@ -1266,4 +1325,212 @@ export function getBestMatchesForPiece(pieces: Piece[], piece: Piece, limit = 6)
   }
 
   return [];
+}
+
+export interface OutfitABComparison {
+  identical: boolean;
+  diffSlots: ("T" | "L" | "B" | "S")[];
+  diffLabels: string[];
+  formA: number;
+  formB: number;
+  registerA: string;
+  registerB: string;
+  vibeTagA: string;
+  vibeTagB: string;
+  contextsA: string;
+  contextsB: string;
+  takeaway: string;
+}
+
+export function outfitFormalityScore(rec: OutfitRec): number {
+  const topForm = rec.layer ? Math.max(rec.t.form, rec.layer.form) : rec.t.form;
+  return Number((topForm * 0.4 + rec.b.form * 0.3 + rec.s.form * 0.3).toFixed(2));
+}
+
+export function formalityRegisterLabel(score: number): string {
+  if (score >= 4.0) return "Social / Formal";
+  if (score >= 3.25) return "Arrumado";
+  if (score >= 2.55) return "Smart casual";
+  if (score >= 1.95) return "Casual";
+  return "Descontraído";
+}
+
+function contextsForFormality(rec: OutfitRec, form: number): string {
+  if (isBermuda(rec.b)) return "Calor · Fim de semana";
+  if (form >= 3.6) return "Consultório · Noite";
+  if (form >= 2.85) return rec.ev.videoSafe ? "Consultório · Vídeo · Dia a dia" : "Consultório · Dia a dia";
+  if (form >= 2.2) return "Dia a dia · Plantão / Hospital";
+  return "Fim de semana · Trajeto leve";
+}
+
+function shortPieceLabel(p: Piece): string {
+  const trimmed = p.name.length > 26 ? p.name.slice(0, 26).trim() + "…" : p.name;
+  return `${p.id} (${trimmed})`;
+}
+
+export function compareOutfitsAB(a: OutfitRec, b: OutfitRec): OutfitABComparison {
+  const diffSlots: ("T" | "L" | "B" | "S")[] = [];
+  const diffLabels: string[] = [];
+  if (a.t.id !== b.t.id) {
+    diffSlots.push("T");
+    diffLabels.push(`Base: ${a.t.id} vs ${b.t.id}`);
+  }
+  if ((a.layer?.id || null) !== (b.layer?.id || null)) {
+    diffSlots.push("L");
+    diffLabels.push(`2ª Camada: ${a.layer?.id || "nenhuma"} vs ${b.layer?.id || "nenhuma"}`);
+  }
+  if (a.b.id !== b.b.id) {
+    diffSlots.push("B");
+    diffLabels.push(`Baixo: ${a.b.id} vs ${b.b.id}`);
+  }
+  if (a.s.id !== b.s.id) {
+    diffSlots.push("S");
+    diffLabels.push(`Calçado: ${a.s.id} vs ${b.s.id}`);
+  }
+
+  const formA = outfitFormalityScore(a);
+  const formB = outfitFormalityScore(b);
+  const registerA = formalityRegisterLabel(formA);
+  const registerB = formalityRegisterLabel(formB);
+  const contextsA = contextsForFormality(a, formA);
+  const contextsB = contextsForFormality(b, formB);
+
+  if (diffSlots.length === 0) {
+    return {
+      identical: true,
+      diffSlots,
+      diffLabels,
+      formA,
+      formB,
+      registerA,
+      registerB,
+      vibeTagA: registerA,
+      vibeTagB: registerB,
+      contextsA,
+      contextsB,
+      takeaway: "As opções A e B estão idênticas. Toque em qualquer peça nos carrosséis abaixo para testar uma alternativa na Opção B mantendo A fixa.",
+    };
+  }
+
+  let vibeTagA = registerA;
+  let vibeTagB = registerB;
+  const formDelta = formA - formB;
+  const scoreDelta = a.ev.score - b.ev.score;
+
+  if (formDelta >= 0.25) {
+    vibeTagA = "Mais arrumado";
+    vibeTagB = "Mais casual";
+  } else if (formDelta <= -0.25) {
+    vibeTagA = "Mais casual";
+    vibeTagB = "Mais arrumado";
+  } else if (a.layer && !b.layer) {
+    vibeTagA = "Mais aquecido (c/ camada)";
+    vibeTagB = "Mais leve (sem camada)";
+  } else if (!a.layer && b.layer) {
+    vibeTagA = "Mais leve (sem camada)";
+    vibeTagB = "Mais aquecido (c/ camada)";
+  } else if (a.ev.videoSafe && !b.ev.videoSafe) {
+    vibeTagA = "Melhor p/ Vídeo";
+    vibeTagB = "Atenção na câmera";
+  } else if (!a.ev.videoSafe && b.ev.videoSafe) {
+    vibeTagA = "Atenção na câmera";
+    vibeTagB = "Melhor p/ Vídeo";
+  } else if (scoreDelta >= 5) {
+    vibeTagA = "Maior contraste";
+    vibeTagB = "Mais discreto";
+  } else if (scoreDelta <= -5) {
+    vibeTagA = "Mais discreto";
+    vibeTagB = "Maior contraste";
+  }
+
+  const parts: string[] = [];
+  if (Math.abs(scoreDelta) <= 2) {
+    parts.push(`Empate técnico na nota (${a.ev.score} vs ${b.ev.score}) — a escolha é de proposta:`);
+  } else if (scoreDelta > 2) {
+    parts.push(`Opção A pontua mais (${a.ev.score} vs ${b.ev.score}):`);
+  } else {
+    parts.push(`Opção B pontua mais (${b.ev.score} vs ${a.ev.score}):`);
+  }
+
+  if (diffSlots.length === 1 && diffSlots[0] === "S") {
+    parts.push(
+      `${shortPieceLabel(a.s)} = ${vibeTagA.toLowerCase()} (${contextsA}); ${shortPieceLabel(b.s)} = ${vibeTagB.toLowerCase()} (${contextsB}).`
+    );
+  } else if (diffSlots.length === 1 && diffSlots[0] === "L") {
+    const descA = a.layer ? `com ${shortPieceLabel(a.layer)}` : "sem 2ª camada";
+    const descB = b.layer ? `com ${shortPieceLabel(b.layer)}` : "sem 2ª camada";
+    parts.push(`A (${descA}) fica ${vibeTagA.toLowerCase()}; B (${descB}) fica ${vibeTagB.toLowerCase()}.`);
+  } else if (diffSlots.length === 1 && diffSlots[0] === "T") {
+    parts.push(
+      `${shortPieceLabel(a.t)} fica ${vibeTagA.toLowerCase()} (${contextsA}); ${shortPieceLabel(b.t)} fica ${vibeTagB.toLowerCase()} (${contextsB}).`
+    );
+  } else if (diffSlots.length === 1 && diffSlots[0] === "B") {
+    parts.push(
+      `${shortPieceLabel(a.b)} fica ${vibeTagA.toLowerCase()} (${contextsA}); ${shortPieceLabel(b.b)} fica ${vibeTagB.toLowerCase()} (${contextsB}).`
+    );
+  } else {
+    parts.push(`A tende a ${vibeTagA.toLowerCase()} (${contextsA}), enquanto B tende a ${vibeTagB.toLowerCase()} (${contextsB}).`);
+  }
+
+  return {
+    identical: false,
+    diffSlots,
+    diffLabels,
+    formA,
+    formB,
+    registerA,
+    registerB,
+    vibeTagA,
+    vibeTagB,
+    contextsA,
+    contextsB,
+    takeaway: parts.join(" "),
+  };
+}
+
+export function suggestAlternativeForSlot(
+  pieces: Piece[],
+  base: { t: Piece; layer: Piece | null; b: Piece; s: Piece },
+  slot: "T" | "L" | "B" | "S",
+  currentBId?: string | null
+): Piece | null {
+  const valid = (p: Piece) => p.decisao !== "Doar" && !(p.id === "C53" && !p.photo_path);
+  let cands: Piece[] = [];
+  if (slot === "S") cands = pieces.filter((p) => isShoe(p) && valid(p));
+  else if (slot === "T") cands = pieces.filter((p) => isBaseTop(p) && valid(p) && p.fam !== "torcida");
+  else if (slot === "B") cands = pieces.filter((p) => isBottom(p) && valid(p));
+  else if (slot === "L") cands = pieces.filter((p) => isLayer(p) && valid(p));
+
+  const baseId =
+    slot === "S" ? base.s.id : slot === "T" ? base.t.id : slot === "B" ? base.b.id : base.layer?.id || null;
+
+  const scored = cands
+    .filter((cand) => cand.id !== baseId)
+    .map((cand) => {
+      const nt = slot === "T" ? cand : base.t;
+      const nl = slot === "L" ? cand : base.layer;
+      const nb = slot === "B" ? cand : base.b;
+      const ns = slot === "S" ? cand : base.s;
+      if (nl && nt.id === nl.id) return null;
+      const ev = evaluateOutfit(nt, nb, ns, nl);
+      if (!ev.ok) return null;
+      // Prefer an alternative that gives a meaningful formality/vibe contrast (e.g. derby <-> sneaker)
+      const baseForm =
+        slot === "S" ? base.s.form : slot === "T" ? base.t.form : slot === "B" ? base.b.form : base.layer?.form || 2;
+      const contrastBonus = Math.abs(cand.form - baseForm) >= 1 ? 10 : 0;
+      const cleanBonus = !cand.in_laundry ? 4 : 0;
+      return { cand, rank: ev.score + contrastBonus + cleanBonus };
+    })
+    .filter(Boolean) as { cand: Piece; rank: number }[];
+
+  scored.sort((x, y) => y.rank - x.rank);
+  if (scored.length === 0) return null;
+
+  if (currentBId) {
+    const idx = scored.findIndex((x) => x.cand.id === currentBId);
+    if (idx >= 0 && scored.length > 1) {
+      return scored[(idx + 1) % scored.length].cand;
+    }
+  }
+  return scored[0].cand;
 }

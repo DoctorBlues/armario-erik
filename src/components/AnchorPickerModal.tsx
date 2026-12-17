@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Pin, Search, X } from "lucide-react";
-import { isBaseTop, isBottom, isLayer, isShoe } from "../lib/engine";
+import { isBaseTop, isBottom, isLayer, isShoe, matchesSearchQuery } from "../lib/engine";
 import type { Piece } from "../lib/types";
 
 interface AnchorPickerModalProps {
@@ -26,7 +26,6 @@ export function AnchorPickerModal({
   const [group, setGroup] = useState<GroupKey>("all");
 
   const list = useMemo(() => {
-    const q = query.trim().toLowerCase();
     return pieces
       .filter((p) => {
         if (p.decisao === "Doar" || p.cat === "Acessório") return false;
@@ -34,9 +33,9 @@ export function AnchorPickerModal({
         if (group === "layer" && !isLayer(p)) return false;
         if (group === "bottom" && !isBottom(p)) return false;
         if (group === "shoe" && !isShoe(p)) return false;
-        if (q) {
-          const hay = `${p.id} ${p.name} ${p.color} ${p.cat} ${p.fam}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+        if (query.trim()) {
+          const hay = `${p.id} ${p.name} ${p.color} ${p.cat} ${p.subcat} ${p.fam}`;
+          if (!matchesSearchQuery(hay, query)) return false;
         }
         return true;
       })
@@ -124,6 +123,21 @@ export function AnchorPickerModal({
         </div>
 
         <div className="p-4 overflow-y-auto grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
+          {list.length === 0 && (
+            <div className="col-span-full py-8 text-center space-y-2">
+              <p className="text-sm font-semibold text-[var(--ink)]">Nenhuma peça encontrada.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setGroup("all");
+                }}
+                className="h-8 px-3 rounded-xl bg-[var(--surface-2)] text-xs font-semibold text-[var(--accent)] cursor-pointer"
+              >
+                Limpar filtros
+              </button>
+            </div>
+          )}
           {list.map((p) => {
             const active = p.id === selectedId;
             return (

@@ -7,6 +7,7 @@ import {
   Layers,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Square,
@@ -19,6 +20,7 @@ import {
   isMoirePiece,
   isTop,
   isTopVideoPiece,
+  matchesSearchQuery,
   recommendBelt,
 } from "../lib/engine";
 import { PieceTile } from "../components/PieceTile";
@@ -79,7 +81,6 @@ export function WardrobeView({
   );
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
     const res = pieces.filter((p) => {
       if (cat !== "Todas") {
         if (cat === "Camisa" && !/^Camisa/.test(p.cat)) return false;
@@ -92,9 +93,9 @@ export function WardrobeView({
       } else if (statusFilter !== "all" && p.decisao !== statusFilter) {
         return false;
       }
-      if (q) {
-        const hay = `${p.id} ${p.name} ${p.cat} ${p.color} ${p.fam} ${p.obs} ${p.personal_note}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (query.trim()) {
+        const hay = `${p.id} ${p.name} ${p.cat} ${p.subcat} ${p.color} ${p.fam} ${p.obs} ${p.personal_note}`;
+        if (!matchesSearchQuery(hay, query)) return false;
       }
       return true;
     });
@@ -116,6 +117,16 @@ export function WardrobeView({
     () => ["Todos", ...Array.from(new Set(looks.map((l) => l.contexto)))],
     [looks]
   );
+
+  const hasActiveFilters =
+    Boolean(query.trim()) || cat !== "Todas" || fam !== "Todas" || statusFilter !== "all";
+
+  function clearFilters() {
+    setQuery("");
+    setCat("Todas");
+    setFam("Todas");
+    setStatusFilter("all");
+  }
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -320,11 +331,43 @@ export function WardrobeView({
             </div>
           </div>
 
-          <p className="text-xs text-[var(--ink-2)] tabular-nums">
-            Mostrando {filtered.length} de {pieces.length} peças
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-[var(--ink-2)] tabular-nums">
+              Mostrando {filtered.length} de {pieces.length} peças
+            </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="h-7 px-2.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold text-[var(--accent)] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Limpar filtros</span>
+              </button>
+            )}
+          </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+          {filtered.length === 0 ? (
+            <div className="studio-card p-8 sm:p-10 text-center space-y-3">
+              <p className="font-serif text-lg font-semibold text-[var(--ink)]">
+                Nenhuma peça encontrada
+              </p>
+              <p className="text-xs sm:text-sm text-[var(--ink-2)] max-w-md mx-auto">
+                {query.trim()
+                  ? `Não encontramos peças para “${query.trim()}” com os filtros atuais.`
+                  : "Nenhuma peça corresponde à combinação de filtros selecionada."}
+              </p>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Limpar filtros</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
             {filtered.map((p) => {
               const combos = countPairingsFor(pieces, p);
               const isCutout = Boolean(p.photo_path && /\.(webp|png)(\?|$)/i.test(p.photo_path));
@@ -422,6 +465,7 @@ export function WardrobeView({
               );
             })}
           </div>
+          )}
 
           {/* Floating Batch Edit Bar */}
           {selectMode && selectedIds.length > 0 && (
@@ -651,6 +695,7 @@ export function WardrobeView({
                             })
                           }
                           title="Abrir no Montador"
+                          aria-label="Abrir look no Montador"
                           className="h-9 px-3 rounded-xl bg-[var(--surface-2)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Layers className="w-3.5 h-3.5" />

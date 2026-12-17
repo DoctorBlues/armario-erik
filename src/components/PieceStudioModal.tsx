@@ -296,6 +296,7 @@ export function PieceStudioModal({
               disabled={!prevId}
               onClick={() => prevId && onSelectPiece(prevId)}
               title="Peça anterior (←)"
+              aria-label="Peça anterior"
               className="w-8 h-8 rounded-full border border-[var(--line)] flex items-center justify-center disabled:opacity-35 hover:bg-[var(--surface-2)] cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -305,6 +306,7 @@ export function PieceStudioModal({
               disabled={!nextId}
               onClick={() => nextId && onSelectPiece(nextId)}
               title="Próxima peça (→)"
+              aria-label="Próxima peça"
               className="w-8 h-8 rounded-full border border-[var(--line)] flex items-center justify-center disabled:opacity-35 hover:bg-[var(--surface-2)] cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />

@@ -267,6 +267,7 @@ export function WeekPackView({
                           onUpdateWeekConfig(next);
                         }}
                         title="Alternar chuva"
+                        aria-label={`Alternar chuva para ${d.day}`}
                         className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer ${
                           d.rain
                             ? "bg-[var(--accent)] text-[var(--accent-ink)]"
@@ -279,6 +280,7 @@ export function WeekPackView({
                         type="button"
                         onClick={() => rerollDay(idx)}
                         title="Trocar look deste dia"
+                        aria-label={`Trocar look de ${d.day}`}
                         className="w-7 h-7 rounded-lg bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
@@ -372,6 +374,7 @@ export function WeekPackView({
                           onClick={() => onEditInBuilder(look)}
                           className="h-8 px-2.5 rounded-lg bg-[var(--surface-2)] text-xs font-semibold cursor-pointer"
                           title="Abrir no Montador"
+                          aria-label={`Abrir look de ${d.day} no Montador`}
                         >
                           <Layers className="w-3.5 h-3.5" />
                         </button>
@@ -386,6 +389,7 @@ export function WeekPackView({
                           }
                           className="h-8 px-2.5 rounded-lg bg-[var(--surface-2)] text-xs font-semibold cursor-pointer"
                           title="Salvar card"
+                          aria-label={`Salvar card de ${d.day}`}
                         >
                           <ImageIcon className="w-3.5 h-3.5" />
                         </button>

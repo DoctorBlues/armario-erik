@@ -25,7 +25,7 @@ interface SaveLookModalProps {
 
 const CONTEXT_PRESETS = [
   "Consultório",
-  "Trajeto UTI",
+  "Plantão / Hospital",
   "Vídeo",
   "Dia a dia",
   "Noite",

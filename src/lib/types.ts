@@ -195,7 +195,7 @@ export const PATTERNS = [
 
 export const CONTEXT_LABELS: Record<ContextKey, string> = {
   consultorio: "Consultório",
-  uti: "Trajeto UTI",
+  uti: "Plantão / Hospital",
   video: "Vídeo",
   dia: "Dia a dia",
   noite: "Noite",
@@ -204,7 +204,7 @@ export const CONTEXT_LABELS: Record<ContextKey, string> = {
 
 export const CONTEXT_HINTS: Record<ContextKey, string> = {
   consultorio: "Formalidade >= 3, sem estampa, cinto A01",
-  uti: "Casual confortável para trajeto hospitalar",
+  uti: "Casual confortável para plantão ou trajeto hospitalar",
   video: "Sem listras finas nem moiré",
   dia: "Versátil e equilibrado",
   noite: "Tons noturnos e alto contraste",

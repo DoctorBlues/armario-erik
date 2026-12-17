@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AlertCircle, Check, Layers, Plus, RotateCcw, Search, Sparkles, Trash2 } from "lucide-react";
 import { PieceTile } from "../components/PieceTile";
-import { isBaseTop, isBottom, isTop, maxWearsBeforeWash } from "../lib/engine";
+import { isBaseTop, isBottom, isTop, matchesSearchQuery, maxWearsBeforeWash } from "../lib/engine";
 import type { Piece, SavedFavoriteLook, WearEntry } from "../lib/types";
 
 interface LaundryViewProps {
@@ -54,9 +54,8 @@ export function LaundryView({
   const dueForWashCount = reusableInUse.filter((x) => x.cur >= x.max).length;
 
   const quickPickerList = useMemo(() => {
-    const q = pickerQuery.trim().toLowerCase();
     return clean
-      .filter((p) => !q || `${p.id} ${p.name} ${p.color}`.toLowerCase().includes(q))
+      .filter((p) => matchesSearchQuery(`${p.id} ${p.name} ${p.color} ${p.cat} ${p.subcat}`, pickerQuery))
       .slice(0, 10);
   }, [clean, pickerQuery]);
 
@@ -307,6 +306,7 @@ export function LaundryView({
                             })
                           }
                           title="Reabrir no Montador"
+                          aria-label="Reabrir look no Montador"
                           className="w-8 h-8 rounded-lg hover:bg-[var(--surface-1)] flex items-center justify-center cursor-pointer"
                         >
                           <Layers className="w-3.5 h-3.5" />
@@ -316,6 +316,7 @@ export function LaundryView({
                         type="button"
                         onClick={() => onDeleteHistoryEntry(h.id)}
                         title="Remover registro"
+                        aria-label="Remover registro do histórico"
                         className="w-8 h-8 rounded-lg hover:bg-[var(--surface-1)] text-[var(--ink-3)] hover:text-[var(--bad)] flex items-center justify-center cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

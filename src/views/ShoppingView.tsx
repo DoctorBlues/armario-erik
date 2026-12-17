@@ -457,6 +457,7 @@ export function ShoppingView({
                       type="button"
                       onClick={() => onUpdatePiece(p.id, { decisao: "Manter" })}
                       title="Marcar Manter"
+                      aria-label={`Marcar ${p.id} como Manter`}
                       className="w-8 h-8 rounded-lg bg-[var(--ok-soft)] text-[var(--ok)] flex items-center justify-center cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" />
@@ -465,6 +466,7 @@ export function ShoppingView({
                       type="button"
                       onClick={() => onUpdatePiece(p.id, { decisao: "Doar" })}
                       title="Marcar Doar"
+                      aria-label={`Marcar ${p.id} como Doar`}
                       className="w-8 h-8 rounded-lg bg-[var(--bad-soft)] text-[var(--bad)] flex items-center justify-center cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -473,6 +475,7 @@ export function ShoppingView({
                       type="button"
                       onClick={() => onInspectPiece(p.id)}
                       title="Editar peça"
+                      aria-label={`Editar ${p.id}`}
                       className="w-8 h-8 rounded-lg bg-[var(--surface-1)] flex items-center justify-center cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
