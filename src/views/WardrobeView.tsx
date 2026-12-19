@@ -13,6 +13,7 @@ import {
   Square,
   Star,
   Trash2,
+  Tv,
 } from "lucide-react";
 import {
   countPairingsFor,
@@ -40,6 +41,7 @@ interface WardrobeViewProps {
   onMarkWorn: (rec: OutfitRec, ctxLabel: string) => void;
   onLoadInBuilder: (fav: SavedFavoriteLook) => void;
   onOpenCard: (rec: OutfitRec, subtitle: string, kicker: string) => void;
+  onCastLookbookToTv: (look: Look, title: string, layerId: string | null) => void;
 }
 
 export function WardrobeView({
@@ -55,6 +57,7 @@ export function WardrobeView({
   onMarkWorn,
   onLoadInBuilder,
   onOpenCard,
+  onCastLookbookToTv,
 }: WardrobeViewProps) {
   const [subtab, setSubtab] = useState<"gal" | "lb">("gal");
   const [query, setQuery] = useState("");
@@ -733,6 +736,15 @@ export function WardrobeView({
                         >
                           <ImageIcon className="w-3.5 h-3.5" />
                           <span>Card</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onCastLookbookToTv(l, lookTitle, ly?.id || null)}
+                          title="Mostrar look na TV Samsung"
+                          aria-label="Mostrar look na TV Samsung"
+                          className="h-9 px-2.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center justify-center cursor-pointer text-[var(--accent)]"
+                        >
+                          <Tv className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     )}

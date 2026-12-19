@@ -28,6 +28,7 @@ import {
   type PendingMutationInput,
 } from "./lib/photoCache";
 import { fetchSignedPhotoMap, PHOTO_BUCKET, supabase } from "./lib/supabase";
+import { disconnectTvCastChannel, sendTvCast } from "./lib/tvCast";
 import {
   DEFAULT_WEEK,
   type Decision,
@@ -1313,6 +1314,107 @@ export function App() {
     [photoUrls]
   );
 
+  useEffect(() => {
+    return () => disconnectTvCastChannel();
+  }, []);
+
+  const handleCastLookToTv = useCallback(
+    async (rec: OutfitRec, source: "hoje" | "montador", kicker?: string) => {
+      const uid = session?.user?.id;
+      if (!uid) return;
+      if (!isOnline) {
+        notify("Sem internet para projetar na TV.");
+        return;
+      }
+      const res = await sendTvCast(uid, {
+        version: 1,
+        kind: "look",
+        sentAt: Date.now(),
+        source,
+        title: rec.title,
+        kicker: kicker || `PROJETADO DO CELULAR · ${source.toUpperCase()}`,
+        subtitle: rec.tip || rec.ev.notes[0] || "",
+        look: {
+          T: rec.t.id,
+          L: rec.layer?.id || null,
+          B: rec.b.id,
+          S: rec.s.id,
+        },
+      });
+      if (!res.ok) {
+        notify("Erro ao projetar na TV: " + (res.error || "tente novamente."));
+        return;
+      }
+      notify(`Look enviado para a TV: ${rec.title}`);
+    },
+    [session?.user?.id, isOnline, notify]
+  );
+
+  const handleCastABToTv = useCallback(
+    async (a: SavedFavoriteLook, b: SavedFavoriteLook, silent = false) => {
+      const uid = session?.user?.id;
+      if (!uid) return;
+      if (!isOnline) {
+        if (!silent) notify("Sem internet para espelhar na TV.");
+        return;
+      }
+      const res = await sendTvCast(uid, {
+        version: 1,
+        kind: "ab",
+        sentAt: Date.now(),
+        source: "montador",
+        lookA: { T: a.T, L: a.L, B: a.B, S: a.S },
+        lookB: { T: b.T, L: b.L, B: b.B, S: b.S },
+      });
+      if (!res.ok) {
+        if (!silent) notify("Erro ao espelhar A/B na TV: " + (res.error || "tente novamente."));
+        return;
+      }
+      if (!silent) notify("Comparador A/B espelhado ao vivo na TV Samsung!");
+    },
+    [session?.user?.id, isOnline, notify]
+  );
+
+  const handleClearTvCast = useCallback(async () => {
+    const uid = session?.user?.id;
+    if (!uid || !isOnline) return;
+    await sendTvCast(uid, { version: 1, kind: "clear", sentAt: Date.now() });
+    notify("Espelhamento na TV encerrado.");
+  }, [session?.user?.id, isOnline, notify]);
+
+  const handleCastLookbookToTv = useCallback(
+    async (look: Look, title: string, layerId: string | null) => {
+      const uid = session?.user?.id;
+      if (!uid) return;
+      if (!isOnline) {
+        notify("Sem internet para projetar na TV.");
+        return;
+      }
+      const res = await sendTvCast(uid, {
+        version: 1,
+        kind: "look",
+        sentAt: Date.now(),
+        source: "lookbook",
+        title,
+        kicker: `LOOKBOOK · ${look.contexto || "ACERVO"}`,
+        subtitle: look.motivo || look.camada || "",
+        contexto: look.contexto,
+        look: {
+          T: look.cima,
+          L: layerId,
+          B: look.baixo,
+          S: look.calcado,
+        },
+      });
+      if (!res.ok) {
+        notify("Erro ao projetar look na TV: " + (res.error || "tente novamente."));
+        return;
+      }
+      notify(`Lookbook enviado para a TV: ${title}`);
+    },
+    [session?.user?.id, isOnline, notify]
+  );
+
   const recentIds = useMemo(() => {
     const s = new Set<string>();
     history.slice(0, 4).forEach((h) => {
@@ -1415,6 +1517,9 @@ export function App() {
                   switchTab("montar");
                 }}
                 onOpenCard={openLookCard}
+                onCastToTv={(rec, ctxLabel) =>
+                  void handleCastLookToTv(rec, "hoje", `HOJE · ${ctxLabel.toUpperCase()} · DO CELULAR`)
+                }
                 onInspectPiece={setInspectId}
                 onNotify={(m) => notify(m)}
               />
@@ -1434,6 +1539,9 @@ export function App() {
                   });
                 }}
                 onOpenCard={openLookCard}
+                onCastLookToTv={(rec, kicker) => void handleCastLookToTv(rec, "montador", kicker)}
+                onCastABToTv={(a, b, silent) => void handleCastABToTv(a, b, silent)}
+                onClearTvCast={() => void handleClearTvCast()}
                 onInspectPiece={setInspectId}
                 onNotify={(m) => notify(m)}
               />
@@ -1713,6 +1821,7 @@ export function App() {
                   switchTab("montar");
                 }}
                 onOpenCard={openLookCard}
+                onCastLookbookToTv={(lk, title, layerId) => void handleCastLookbookToTv(lk, title, layerId)}
               />
             )}
 

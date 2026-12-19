@@ -15,6 +15,7 @@ import {
   Stethoscope,
   Thermometer,
   Trophy,
+  Tv,
   Video,
   X,
 } from "lucide-react";
@@ -50,6 +51,7 @@ interface TodayViewProps {
   onSaveToLookbook: (draft: SaveLookDraft) => void;
   onEditInBuilder: (rec: OutfitRec) => void;
   onOpenCard: (rec: OutfitRec, subtitle: string, kicker: string) => void;
+  onCastToTv: (rec: OutfitRec, ctxLabel: string) => void;
   onInspectPiece: (id: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -82,6 +84,7 @@ export function TodayView({
   onSaveToLookbook,
   onEditInBuilder,
   onOpenCard,
+  onCastToTv,
   onInspectPiece,
   onNotify,
 }: TodayViewProps) {
@@ -475,6 +478,15 @@ export function TodayView({
                   >
                     <ImageIcon className="w-3.5 h-3.5" />
                     <span>Card</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCastToTv(r, CONTEXT_LABELS[ctx])}
+                    title="Mostrar na TV Samsung"
+                    aria-label="Mostrar look na TV Samsung"
+                    className="h-9 px-2.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center justify-center cursor-pointer text-[var(--accent)]"
+                  >
+                    <Tv className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"

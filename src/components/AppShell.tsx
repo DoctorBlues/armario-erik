@@ -16,10 +16,12 @@ import {
   Sun,
   Tag,
   Trash2,
+  Tv,
   WifiOff,
   X,
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
+import { approveTvPairingCode } from "../lib/tvCast";
 import { exportCatalogCsv, exportFullJsonBackup, exportShoesCsv } from "../lib/csvExport";
 import type { Look, Piece, TabKey, UserState, WearEntry } from "../lib/types";
 
@@ -84,6 +86,24 @@ export function AppShell({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [savingPw, setSavingPw] = useState(false);
+  const [tvCode, setTvCode] = useState("");
+  const [pairingTv, setPairingTv] = useState(false);
+
+  async function handlePairTv() {
+    if (!isOnline) {
+      onNotify("Conecte à internet para parear a TV.");
+      return;
+    }
+    setPairingTv(true);
+    const res = await approveTvPairingCode(tvCode);
+    setPairingTv(false);
+    if (!res.ok) {
+      onNotify(res.error || "Não foi possível conectar a TV.");
+      return;
+    }
+    setTvCode("");
+    onNotify("TV Samsung conectada! O armário já está abrindo na tela.");
+  }
 
   async function handleChangePassword() {
     if (newPassword.trim().length < 6) {
@@ -297,6 +317,40 @@ export function AppShell({
                 >
                   <Download className="w-4 h-4 text-[var(--accent)]" />
                   <span>Baixar Backup Completo (.json)</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)] inline-flex items-center gap-1.5">
+                <Tv className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>Conectar TV Samsung</span>
+              </p>
+              <p className="text-xs text-[var(--ink-2)]">
+                Abra <strong>Armário do Erik</strong> na TV e digite o código de 6 dígitos para parear uma única vez.
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={7}
+                  value={tvCode}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, "").slice(0, 6);
+                    setTvCode(digits.length > 3 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : digits);
+                  }}
+                  placeholder="000 000"
+                  aria-label="Código de 6 dígitos da TV Samsung"
+                  className="flex-1 h-10 px-3.5 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] font-mono text-base font-bold tracking-[0.18em] text-center"
+                />
+                <button
+                  type="button"
+                  disabled={!isOnline || pairingTv || tvCode.replace(/\D/g, "").length !== 6}
+                  onClick={handlePairTv}
+                  className="h-10 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Tv className="w-3.5 h-3.5" />
+                  <span>{pairingTv ? "Conectando…" : "Conectar"}</span>
                 </button>
               </div>
             </div>

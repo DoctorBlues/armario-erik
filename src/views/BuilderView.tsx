@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   RefreshCw,
   Trash2,
+  Tv,
   Video,
   X,
 } from "lucide-react";
@@ -40,6 +41,9 @@ interface BuilderViewProps {
   onSaveToLookbook: (draft: SaveLookDraft) => void;
   onDeleteFavorite: (idx: number) => void;
   onOpenCard: (rec: OutfitRec, subtitle: string, kicker: string) => void;
+  onCastLookToTv: (rec: OutfitRec, kicker?: string) => void;
+  onCastABToTv: (a: SavedFavoriteLook, b: SavedFavoriteLook, silent?: boolean) => void;
+  onClearTvCast: () => void;
   onInspectPiece: (id: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -53,6 +57,9 @@ export function BuilderView({
   onSaveToLookbook,
   onDeleteFavorite,
   onOpenCard,
+  onCastLookToTv,
+  onCastABToTv,
+  onClearTvCast,
   onInspectPiece,
   onNotify,
 }: BuilderViewProps) {
@@ -66,6 +73,16 @@ export function BuilderView({
 
   // Visual A/B Comparator state: when compareA is set, Option A stays pinned while carousels edit Option B
   const [compareA, setCompareA] = useState<SavedFavoriteLook | null>(null);
+  const [mirrorAbToTv, setMirrorAbToTv] = useState(false);
+
+  // Live-mirror A/B updates onto Samsung TV whenever mirrorAbToTv is toggled on
+  useEffect(() => {
+    if (!mirrorAbToTv || !compareA) return;
+    const timer = window.setTimeout(() => {
+      onCastABToTv(compareA, { T: selT, L: selL, B: selB, S: selS }, true);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [mirrorAbToTv, compareA, selT, selL, selB, selS, onCastABToTv]);
 
   const rowTRef = useRef<HTMLDivElement>(null);
   const rowLRef = useRef<HTMLDivElement>(null);
@@ -554,6 +571,28 @@ export function BuilderView({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                onClick={() => {
+                  if (mirrorAbToTv) {
+                    setMirrorAbToTv(false);
+                    onClearTvCast();
+                  } else {
+                    setMirrorAbToTv(true);
+                    onCastABToTv(compareA, { T: selT, L: selL, B: selB, S: selS }, false);
+                  }
+                }}
+                title={mirrorAbToTv ? "Parar espelhamento na TV" : "Espelhar A/B ao vivo na TV Samsung"}
+                aria-label={mirrorAbToTv ? "Parar espelhamento na TV" : "Espelhar comparador A/B na TV Samsung"}
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                  mirrorAbToTv
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                    : "bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[var(--ink)]"
+                }`}
+              >
+                <Tv className="w-3.5 h-3.5" />
+                <span>{mirrorAbToTv ? "Ao vivo na TV" : "Ver na TV"}</span>
+              </button>
+              <button
+                type="button"
                 onClick={swapAB}
                 title="Inverter opções A e B"
                 aria-label="Inverter opções A e B"
@@ -564,7 +603,13 @@ export function BuilderView({
               </button>
               <button
                 type="button"
-                onClick={() => setCompareA(null)}
+                onClick={() => {
+                  if (mirrorAbToTv) {
+                    setMirrorAbToTv(false);
+                    onClearTvCast();
+                  }
+                  setCompareA(null);
+                }}
                 aria-label="Fechar comparador A/B"
                 className="w-8 h-8 rounded-lg hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
               >
@@ -972,6 +1017,16 @@ export function BuilderView({
                 >
                   <ImageIcon className="w-3.5 h-3.5" />
                   <span>Card</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCastLookToTv(currentRec, "MONTADOR · PROJETADO DO CELULAR")}
+                  title="Mostrar na TV Samsung"
+                  aria-label="Mostrar look na TV Samsung"
+                  className="h-9 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer text-[var(--accent)]"
+                >
+                  <Tv className="w-3.5 h-3.5" />
+                  <span>TV</span>
                 </button>
               </>
             )}
