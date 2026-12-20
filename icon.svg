@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#274438"/>
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="#f6f3ec" stroke-opacity="0.22" stroke-width="6"/>
+  <path d="M256 128c-22 0-40 16-40 36 0 12 7 22 18 28l22 12v18L108 310c-14 8-19 25-11 39 5 9 15 15 26 15h266c16 0 29-13 29-29 0-11-6-21-15-26l-147-87" fill="none" stroke="#f6f3ec" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="256" y="428" text-anchor="middle" fill="#e6dcc6" font-family="Georgia, serif" font-size="52" font-weight="600" letter-spacing="6">ERIK</text>
+</svg>
