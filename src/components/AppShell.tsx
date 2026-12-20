@@ -88,21 +88,27 @@ export function AppShell({
   const [savingPw, setSavingPw] = useState(false);
   const [tvCode, setTvCode] = useState("");
   const [pairingTv, setPairingTv] = useState(false);
+  const [tvFeedback, setTvFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function handlePairTv() {
     if (!isOnline) {
-      onNotify("Conecte à internet para parear a TV.");
+      setTvFeedback({ ok: false, text: "Conecte à internet para parear a TV." });
       return;
     }
     setPairingTv(true);
+    setTvFeedback(null);
     const res = await approveTvPairingCode(tvCode);
     setPairingTv(false);
     if (!res.ok) {
-      onNotify(res.error || "Não foi possível conectar a TV.");
+      const errMsg = res.error || "Não foi possível conectar a TV.";
+      setTvFeedback({ ok: false, text: errMsg });
+      onNotify(errMsg);
       return;
     }
     setTvCode("");
-    onNotify("TV Samsung conectada! O armário já está abrindo na tela.");
+    const okMsg = "TV Samsung conectada! O armário já está abrindo na tela.";
+    setTvFeedback({ ok: true, text: okMsg });
+    onNotify(okMsg);
   }
 
   async function handleChangePassword() {
@@ -262,22 +268,73 @@ export function AppShell({
       {/* Account & Export Drawer Modal */}
       {settingsOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setSettingsOpen(false)}
         >
           <div
-            className="studio-card w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-5"
+            className="studio-card w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-b-none sm:rounded-b-2xl rounded-t-3xl sm:rounded-t-2xl p-5 sm:p-6 pb-[max(20px,env(safe-area-inset-bottom))] space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
               <h2 className="font-serif text-xl font-semibold">Dados &amp; Conta</h2>
               <button
                 type="button"
+                aria-label="Fechar Dados e Conta"
                 onClick={() => setSettingsOpen(false)}
-                className="w-8 h-8 rounded-full hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-full hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            <div className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--line)] p-4 space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent)] inline-flex items-center gap-1.5">
+                <Tv className="w-3.5 h-3.5" />
+                <span>Conectar TV Samsung</span>
+              </p>
+              <p className="text-xs text-[var(--ink-2)] leading-relaxed">
+                Abra <strong>Armário do Erik</strong> na TV e digite o código de 6 dígitos para parear uma única vez.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9 ]*"
+                  autoComplete="one-time-code"
+                  enterKeyHint="go"
+                  maxLength={7}
+                  value={tvCode}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, "").slice(0, 6);
+                    setTvCode(digits.length > 3 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : digits);
+                    if (tvFeedback) setTvFeedback(null);
+                  }}
+                  placeholder="000 000"
+                  aria-label="Código de 6 dígitos da TV Samsung"
+                  className="w-full min-w-0 sm:flex-1 h-12 px-3.5 rounded-xl bg-[var(--surface-1)] border border-[var(--line)] font-mono text-lg font-bold tracking-[0.22em] text-center focus:outline-none focus:border-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  disabled={!isOnline || pairingTv || tvCode.replace(/\D/g, "").length !== 6}
+                  onClick={handlePairTv}
+                  className="w-full sm:w-auto shrink-0 h-11 sm:h-12 px-5 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Tv className="w-4 h-4" />
+                  <span>{pairingTv ? "Conectando…" : "Conectar TV"}</span>
+                </button>
+              </div>
+              {tvFeedback && (
+                <p
+                  role="status"
+                  className={`text-xs font-medium px-3 py-2 rounded-xl ${
+                    tvFeedback.ok
+                      ? "bg-[var(--ok-soft)] text-[var(--ok)]"
+                      : "bg-[var(--bad-soft)] text-[var(--bad)]"
+                  }`}
+                >
+                  {tvFeedback.text}
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -317,40 +374,6 @@ export function AppShell({
                 >
                   <Download className="w-4 h-4 text-[var(--accent)]" />
                   <span>Baixar Backup Completo (.json)</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-[var(--line)] space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)] inline-flex items-center gap-1.5">
-                <Tv className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <span>Conectar TV Samsung</span>
-              </p>
-              <p className="text-xs text-[var(--ink-2)]">
-                Abra <strong>Armário do Erik</strong> na TV e digite o código de 6 dígitos para parear uma única vez.
-              </p>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={7}
-                  value={tvCode}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, "").slice(0, 6);
-                    setTvCode(digits.length > 3 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : digits);
-                  }}
-                  placeholder="000 000"
-                  aria-label="Código de 6 dígitos da TV Samsung"
-                  className="flex-1 h-10 px-3.5 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] font-mono text-base font-bold tracking-[0.18em] text-center"
-                />
-                <button
-                  type="button"
-                  disabled={!isOnline || pairingTv || tvCode.replace(/\D/g, "").length !== 6}
-                  onClick={handlePairTv}
-                  className="h-10 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <Tv className="w-3.5 h-3.5" />
-                  <span>{pairingTv ? "Conectando…" : "Conectar"}</span>
                 </button>
               </div>
             </div>
@@ -430,22 +453,23 @@ export function AppShell({
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)]">
                 Alterar senha de acesso
               </p>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <KeyRound className="w-4 h-4 text-[var(--ink-3)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <KeyRound className="w-4 h-4 text-[var(--ink-3)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="password"
+                    autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Nova senha (mín. 6 caracteres)"
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-sm"
+                    className="w-full min-w-0 h-11 pl-9 pr-3 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-base sm:text-sm"
                   />
                 </div>
                 <button
                   type="button"
                   disabled={savingPw}
                   onClick={handleChangePassword}
-                  className="h-10 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-sm font-semibold cursor-pointer disabled:opacity-60"
+                  className="w-full sm:w-auto shrink-0 h-11 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-sm font-semibold cursor-pointer disabled:opacity-60"
                 >
                   {savingPw ? "Salvando…" : "Atualizar"}
                 </button>
