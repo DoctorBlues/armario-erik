@@ -237,9 +237,18 @@ export function recommendBelt(
   if (!b || b.id === "P07") {
     return { id: null, label: "Sem cinto (bermuda de linho com cordão)" };
   }
+  const hasElasticWaist = /el[aá]stic|cord[aã]o/i.test(`${b.subcat || ""} ${b.name || ""} ${b.obs || ""}`);
+  if (hasElasticWaist) {
+    return {
+      id: null,
+      label: isBermuda(b)
+        ? "Sem cinto (bermuda com cós elástico)"
+        : "Sem cinto (calça com cós elástico e cordão)",
+    };
+  }
   if (isBermuda(b)) {
-    if (b.id === "P01") {
-      return { id: "A03", label: "Opcional na bermuda sarja P01 (sem cinto ou A03 casual)" };
+    if (b.id === "P01" || b.id === "B03" || /chino|sarja/i.test(`${b.subcat || ""} ${b.name || ""}`)) {
+      return { id: "A03", label: `Opcional na bermuda ${b.id} (sem cinto ou A03 casual)` };
     }
     return { id: null, label: "Sem cinto (bermuda casual)" };
   }
@@ -274,7 +283,7 @@ export function evaluateOutfit(
 
   const activeTop = layer || t;
   const darkTop = activeTop && ["neutro escuro", "terroso"].includes(activeTop.fam);
-  const darkBot = b && (b.color === "preto" || b.color === "jeans escuro");
+  const darkBot = b && (b.color === "preto" || b.color === "jeans escuro" || b.color === "marinho");
   const lightTop = activeTop && ["neutro claro", "pastel"].includes(activeTop.fam);
   const lightBot = b && ["branco", "off-white", "cru"].includes(b.color);
 

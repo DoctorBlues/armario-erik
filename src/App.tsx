@@ -710,6 +710,40 @@ export function App() {
     [session?.user?.id, savePiecePatch, mergePhotoUrls, notify]
   );
 
+  const batchUploadPhotosById = useCallback(
+    async (files: File[]) => {
+      if (!session?.user?.id) return;
+      if (!navigator.onLine) {
+        notify("Sem internet: o envio de fotos exige conexão.");
+        return;
+      }
+      const pieceIds = new Set(piecesRef.current.map((p) => p.id.toUpperCase()));
+      const matched: { id: string; file: File }[] = [];
+      for (const file of files) {
+        const m = file.name.toUpperCase().match(/\b([CMPBSA]\d{2})\b/);
+        if (m && pieceIds.has(m[1])) {
+          matched.push({ id: m[1], file });
+        }
+      }
+      if (matched.length === 0) {
+        notify("Nenhum arquivo com código de peça (ex.: C54.webp, P15.webp) encontrado.");
+        return;
+      }
+      notify(`Enviando ${matched.length} foto(s) em lote…`);
+      let okCount = 0;
+      for (const item of matched) {
+        const isWebp = /\.webp$/i.test(item.file.name) || item.file.type === "image/webp";
+        const isPng = /\.png$/i.test(item.file.name) || item.file.type === "image/png";
+        const mime = isWebp ? "image/webp" : isPng ? "image/png" : "image/jpeg";
+        const blob = item.file.type === mime ? item.file : new Blob([item.file], { type: mime });
+        await uploadPiecePhoto(item.id, blob, isWebp || isPng ? "contain" : "auto");
+        okCount++;
+      }
+      notify(`${okCount} foto(s) enviadas e sincronizadas com celular e TV!`);
+    },
+    [session?.user?.id, uploadPiecePhoto, notify]
+  );
+
   const createNewPiece = useCallback(
     async (payload: {
       prefix: "C" | "M" | "P" | "B" | "S" | "A";
@@ -1477,6 +1511,7 @@ export function App() {
           setNewPiecePrefill(null);
           setNewPieceOpen(true);
         }}
+        onBatchUploadPhotos={batchUploadPhotosById}
         pieces={pieces}
         looks={looks}
         history={history}
@@ -1821,6 +1856,7 @@ export function App() {
                   switchTab("montar");
                 }}
                 onOpenCard={openLookCard}
+                onBatchUploadPhotos={batchUploadPhotosById}
                 onCastLookbookToTv={(lk, title, layerId) => void handleCastLookbookToTv(lk, title, layerId)}
               />
             )}

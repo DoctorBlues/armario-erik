@@ -17,6 +17,7 @@ import {
   Tag,
   Trash2,
   Tv,
+  Upload,
   WifiOff,
   X,
 } from "lucide-react";
@@ -42,6 +43,7 @@ interface AppShellProps {
   onClearOfflineCache: () => void;
   onToggleTheme: () => void;
   onOpenNewPiece: () => void;
+  onBatchUploadPhotos: (files: File[]) => Promise<void>;
   pieces: Piece[];
   looks: Look[];
   history: WearEntry[];
@@ -76,6 +78,7 @@ export function AppShell({
   onClearOfflineCache,
   onToggleTheme,
   onOpenNewPiece,
+  onBatchUploadPhotos,
   pieces,
   looks,
   history,
@@ -89,6 +92,7 @@ export function AppShell({
   const [tvCode, setTvCode] = useState("");
   const [pairingTv, setPairingTv] = useState(false);
   const [tvFeedback, setTvFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [uploadingBatch, setUploadingBatch] = useState(false);
 
   async function handlePairTv() {
     if (!isOnline) {
@@ -375,6 +379,30 @@ export function AppShell({
                   <Download className="w-4 h-4 text-[var(--accent)]" />
                   <span>Baixar Backup Completo (.json)</span>
                 </button>
+                <label className="h-10 px-3.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-sm font-semibold flex items-center gap-2.5 cursor-pointer">
+                  <Upload className="w-4 h-4 text-[var(--accent)]" />
+                  <span>
+                    {uploadingBatch ? "Enviando fotos…" : "Importar fotos em lote (por ID, ex.: C54.webp)"}
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/webp,image/png,image/jpeg,.webp,.png,.jpg,.jpeg"
+                    disabled={uploadingBatch || !isOnline}
+                    className="hidden"
+                    onChange={async (e) => {
+                      const files = Array.from(e.target.files || []);
+                      e.target.value = "";
+                      if (!files.length) return;
+                      setUploadingBatch(true);
+                      try {
+                        await onBatchUploadPhotos(files);
+                      } finally {
+                        setUploadingBatch(false);
+                      }
+                    }}
+                  />
+                </label>
               </div>
             </div>
 

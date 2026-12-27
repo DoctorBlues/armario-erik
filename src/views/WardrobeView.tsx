@@ -14,6 +14,7 @@ import {
   Star,
   Trash2,
   Tv,
+  Upload,
 } from "lucide-react";
 import {
   countPairingsFor,
@@ -41,6 +42,7 @@ interface WardrobeViewProps {
   onMarkWorn: (rec: OutfitRec, ctxLabel: string) => void;
   onLoadInBuilder: (fav: SavedFavoriteLook) => void;
   onOpenCard: (rec: OutfitRec, subtitle: string, kicker: string) => void;
+  onBatchUploadPhotos: (files: File[]) => Promise<void>;
   onCastLookbookToTv: (look: Look, title: string, layerId: string | null) => void;
 }
 
@@ -57,6 +59,7 @@ export function WardrobeView({
   onMarkWorn,
   onLoadInBuilder,
   onOpenCard,
+  onBatchUploadPhotos,
   onCastLookbookToTv,
 }: WardrobeViewProps) {
   const [subtab, setSubtab] = useState<"gal" | "lb">("gal");
@@ -69,6 +72,7 @@ export function WardrobeView({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [lbCtx, setLbCtx] = useState("Todos");
   const [confirmDeleteLookId, setConfirmDeleteLookId] = useState<number | null>(null);
+  const [uploadingBatch, setUploadingBatch] = useState(false);
 
   const byId = useMemo(() => Object.fromEntries(pieces.map((p) => [p.id, p])), [pieces]);
   const pendingCount = pieces.filter((p) => p.decisao === "Revisar" || p.decisao === "Doar").length;
@@ -242,7 +246,29 @@ export function WardrobeView({
                   {missingPhotos.length} {missingPhotos.length === 1 ? "peça ainda sem foto" : "peças ainda sem foto"} — toque para fotografar direto do celular:
                 </span>
               </span>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <label className="h-7 px-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer">
+                  <Upload className="w-3 h-3" />
+                  <span>{uploadingBatch ? "Enviando…" : "Subir recortes em lote"}</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/webp,image/png,image/jpeg,.webp,.png,.jpg,.jpeg"
+                    disabled={uploadingBatch}
+                    className="hidden"
+                    onChange={async (e) => {
+                      const files = Array.from(e.target.files || []);
+                      e.target.value = "";
+                      if (!files.length) return;
+                      setUploadingBatch(true);
+                      try {
+                        await onBatchUploadPhotos(files);
+                      } finally {
+                        setUploadingBatch(false);
+                      }
+                    }}
+                  />
+                </label>
                 {missingPhotos.map((mp) => (
                   <button
                     key={mp.id}
