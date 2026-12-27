@@ -51,7 +51,7 @@ export const isLayer = (p?: Piece | null): boolean =>
   );
 
 export const isSweater = (p?: Piece | null): boolean =>
-  Boolean(p && (/^M/.test(p.id) || p.cat === "Moletom/Tricô"));
+  Boolean(p && p.cat !== "3ª Camada" && (/^M/.test(p.id) || p.cat === "Moletom/Tricô"));
 
 export const isBottom = (p?: Piece | null): boolean =>
   Boolean(p && (/^[PB]/.test(p.id) || p.slot === "B"));
