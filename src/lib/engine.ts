@@ -532,8 +532,8 @@ export function matchesContext(
 
 export function styleTipForContext(
   t: Piece,
-  _b: Piece,
-  _s: Piece,
+  b: Piece,
+  s: Piece,
   layer: Piece | null,
   ctx: ContextKey,
   weather: WeatherBand,
@@ -541,9 +541,16 @@ export function styleTipForContext(
   jaleco = false
 ): string {
   const tips: string[] = [];
+  const belt = recommendBelt(t, b, s, layer);
   if (ctx === "consultorio") {
     if (t.cat === "Camisa social" || t.cat === "Camisa ML") {
-      tips.push(weather === "calor" ? "Manga dobrada 2x para leveza no consultório." : "Camisa por dentro com cinto A01 (fivela prata).");
+      if (weather === "calor") {
+        tips.push("Manga dobrada 2x para leveza no consultório.");
+      } else if (belt.id === "A01") {
+        tips.push("Camisa por dentro com cinto A01 (fivela prata).");
+      } else {
+        tips.push("Caimento limpo sem cinto (cós elástico alinhado).");
+      }
     }
     if (layer) tips.push(`Gola de ${t.id} para fora do ${layer.id}.`);
   } else if (ctx === "uti") {
@@ -1542,4 +1549,408 @@ export function suggestAlternativeForSlot(
     }
   }
   return scored[0].cand;
+}
+
+export interface BuilderSelectionLocks {
+  T: string | null;
+  L: string | null;
+  B: string | null;
+  S: string | null;
+}
+
+export interface RankedComplement {
+  piece: Piece;
+  compatible: boolean;
+  score: number;
+  badge: string | null;
+  reason: string | null;
+}
+
+export interface SuggestedDynamicLook extends OutfitRec {
+  vibeLabel: string;
+}
+
+function isUsablePiece(p: Piece, hideReview = false): boolean {
+  if (p.decisao === "Doar") return false;
+  if (hideReview && p.decisao === "Revisar") return false;
+  if (p.id === "C53" && !p.photo_path) return false;
+  return true;
+}
+
+function hasHighContrastPair(a?: Piece | null, b?: Piece | null): boolean {
+  if (!a || !b) return false;
+  const isDark = (p: Piece) =>
+    ["neutro escuro", "terroso"].includes(p.fam) ||
+    p.color === "preto" ||
+    p.color === "jeans escuro" ||
+    p.color === "marinho";
+  const isLight = (p: Piece) =>
+    ["neutro claro", "pastel"].includes(p.fam) ||
+    ["branco", "off-white", "cru", "bege"].includes(p.color);
+  return (isDark(a) && isLight(b)) || (isLight(a) && isDark(b));
+}
+
+/**
+ * Ranks all candidate pieces for `targetSlot` given ANY partial or full set of locked selections.
+ * Strictly respects all evalTB, evalLayer, evalShoe and evaluateOutfit rules.
+ */
+export function rankComplementsForSelection(
+  pieces: Piece[],
+  locks: BuilderSelectionLocks,
+  targetSlot: "T" | "L" | "B" | "S",
+  opts: { cleanOnly?: boolean; hideReview?: boolean } = {}
+): RankedComplement[] {
+  const { cleanOnly = false, hideReview = false } = opts;
+  const byId = new Map(pieces.map((p) => [p.id, p]));
+
+  const lockT = targetSlot === "T" ? null : locks.T ? byId.get(locks.T) || null : null;
+  const lockL = targetSlot === "L" ? null : locks.L ? byId.get(locks.L) || null : null;
+  const lockB = targetSlot === "B" ? null : locks.B ? byId.get(locks.B) || null : null;
+  const lockS = targetSlot === "S" ? null : locks.S ? byId.get(locks.S) || null : null;
+
+  const activeAll = pieces.filter((p) => isUsablePiece(p, hideReview));
+  const fallbackTops = activeAll.filter((p) => isBaseTop(p) && !p.in_laundry && p.fam !== "torcida").slice(0, 12);
+  const fallbackBottoms = activeAll.filter((p) => isBottom(p) && !p.in_laundry).slice(0, 10);
+  const fallbackShoes = activeAll.filter((p) => isShoe(p)).slice(0, 8);
+
+  let pool: Piece[] = [];
+  if (targetSlot === "T") {
+    pool = activeAll.filter((p) => isBaseTop(p) && p.id !== lockL?.id);
+  } else if (targetSlot === "L") {
+    pool = activeAll.filter((p) => isLayer(p) && p.id !== lockT?.id);
+  } else if (targetSlot === "B") {
+    pool = activeAll.filter((p) => isBottom(p));
+  } else {
+    pool = activeAll.filter((p) => isShoe(p));
+  }
+
+  if (cleanOnly) {
+    pool = pool.filter((p) => !p.in_laundry);
+  }
+
+  const results: RankedComplement[] = pool.map((cand) => {
+    const t = targetSlot === "T" ? cand : lockT;
+    const l = targetSlot === "L" ? cand : lockL;
+    const b = targetSlot === "B" ? cand : lockB;
+    const s = targetSlot === "S" ? cand : lockS;
+
+    // 1. Validate direct pairwise/triple rules against all locked slots
+    const issues: string[] = [];
+    if (t && b) {
+      const r = evalTB(t, b);
+      if (!r.ok) issues.push(...r.issues);
+    }
+    if (l) {
+      const r = evalLayer(t, l, b);
+      if (!r.ok) issues.push(...r.issues);
+    }
+    if (s) {
+      const r = evalShoe(t, b, s, l);
+      if (!r.ok) issues.push(...r.issues);
+    }
+
+    if (issues.length > 0) {
+      return {
+        piece: cand,
+        compatible: false,
+        score: 20,
+        badge: null,
+        reason: issues[0],
+      };
+    }
+
+    // 2. Score candidate with real engine harmony
+    let bestScore = 72;
+    if (t && b) {
+      const refS = s || fallbackShoes.find((sh) => evalShoe(t, b, sh, l).ok) || null;
+      bestScore = evaluateOutfit(t, b, refS, l).score;
+    } else if (t && !b) {
+      // Top (+ maybe layer/shoe) selected: evaluate against best compatible bottom
+      let best = 0;
+      for (const fb of fallbackBottoms) {
+        if (!evalTB(t, fb).ok) continue;
+        if (l && !evalLayer(t, l, fb).ok) continue;
+        if (s && !evalShoe(t, fb, s, l).ok) continue;
+        const sc = evaluateOutfit(t, fb, s || fallbackShoes[0] || null, l).score;
+        if (sc > best) best = sc;
+      }
+      bestScore = best > 0 ? best : 68;
+    } else if (!t && b) {
+      // Bottom (+ maybe layer/shoe) selected: evaluate against best compatible top
+      let best = 0;
+      for (const ft of fallbackTops) {
+        if (l && ft.id === l.id) continue;
+        if (!evalTB(ft, b).ok) continue;
+        if (l && !evalLayer(ft, l, b).ok) continue;
+        if (s && !evalShoe(ft, b, s, l).ok) continue;
+        const sc = evaluateOutfit(ft, b, s || fallbackShoes[0] || null, l).score;
+        if (sc > best) best = sc;
+      }
+      bestScore = best > 0 ? best : 68;
+    } else if (!t && !b) {
+      // Starting fresh or only Layer/Shoe locked: favor versatile, strong-palette pieces
+      bestScore = 74;
+      if (PERFIL.cores_fortes.has(cand.color)) bestScore += 8;
+      if (cand.pat === "liso") bestScore += 4;
+      if (l && s) {
+        const refB = fallbackBottoms.find((fb) => evalLayer(null, l, fb).ok && evalShoe(null, fb, s, l).ok);
+        if (!refB) {
+          return {
+            piece: cand,
+            compatible: false,
+            score: 20,
+            badge: null,
+            reason: "Sem combinação compatível com a peça já selecionada.",
+          };
+        }
+      }
+    }
+
+    // Subtle practical tie-breakers (preserves engine harmony priority)
+    let rank = bestScore;
+    if (!cand.in_laundry) rank += 6;
+    if (cand.decisao === "Manter") rank += 4;
+    if (cand.is_favorite) rank += 4;
+    if (cand.fam === "torcida" && targetSlot === "T" && !lockB) rank -= 10;
+    if (s && (t || b)) {
+      // Align shoe formality nicely with locked top/bottom
+      const refForm = Math.max(t?.form || 0, l?.form || 0, b?.form || 0);
+      rank += Math.max(0, 4 - Math.abs(s.form - refForm) * 2);
+    }
+
+    // Crisp 1-2 word badge explaining WHY this piece stands out
+    let badge: string | null = null;
+    if (cand.in_laundry) {
+      badge = "Cesto";
+    } else if ((targetSlot === "B" && hasHighContrastPair(lockL || lockT, cand)) ||
+               (targetSlot === "T" && hasHighContrastPair(cand, lockB)) ||
+               (targetSlot === "L" && hasHighContrastPair(cand, lockB))) {
+      badge = "Contraste";
+    } else if (targetSlot === "S" && cand.form >= 4) {
+      badge = "Arrumado";
+    } else if (targetSlot === "S" && cand.form <= 2 && cand.id !== "S10" && cand.id !== "S11") {
+      badge = "Casual";
+    } else if (targetSlot === "T" && isTopVideoPiece(cand)) {
+      badge = "Vídeo";
+    } else if (cand.is_favorite) {
+      badge = "Favorita";
+    }
+
+    return {
+      piece: cand,
+      compatible: true,
+      score: Math.max(0, Math.min(100, Math.round(bestScore))),
+      badge,
+      reason: null,
+      _rank: rank,
+    } as RankedComplement & { _rank: number };
+  });
+
+  results.sort((a, b) => {
+    if (a.compatible !== b.compatible) return a.compatible ? -1 : 1;
+    if (a.piece.in_laundry !== b.piece.in_laundry) return a.piece.in_laundry ? 1 : -1;
+    const ra = (a as RankedComplement & { _rank?: number })._rank ?? a.score;
+    const rb = (b as RankedComplement & { _rank?: number })._rank ?? b.score;
+    if (rb !== ra) return rb - ra;
+    return a.piece.id.localeCompare(b.piece.id);
+  });
+
+  return results;
+}
+
+/**
+ * Generates up to `count` diverse, high-scoring complete look proposals strictly preserving
+ * every locked slot in `locks`, automatically suggesting the best complements for open slots.
+ */
+export function suggestLooksForSelection(
+  pieces: Piece[],
+  locks: BuilderSelectionLocks,
+  opts: { cleanOnly?: boolean; hideReview?: boolean; includeLayerOption?: boolean } = {},
+  count = 4
+): SuggestedDynamicLook[] {
+  const { cleanOnly = true, hideReview = true, includeLayerOption = true } = opts;
+  const byId = new Map(pieces.map((p) => [p.id, p]));
+
+  const lockT = locks.T ? byId.get(locks.T) || null : null;
+  const lockL = locks.L ? byId.get(locks.L) || null : null;
+  const lockB = locks.B ? byId.get(locks.B) || null : null;
+  const lockS = locks.S ? byId.get(locks.S) || null : null;
+
+  const allow = (p: Piece) => {
+    if (p.id === lockT?.id || p.id === lockL?.id || p.id === lockB?.id || p.id === lockS?.id) {
+      return true;
+    }
+    if (!isUsablePiece(p, hideReview)) return false;
+    if (cleanOnly && p.in_laundry) return false;
+    return true;
+  };
+
+  const tops = lockT
+    ? [lockT]
+    : pieces.filter((p) => isBaseTop(p) && allow(p) && p.fam !== "torcida");
+  const bottoms = lockB ? [lockB] : pieces.filter((p) => isBottom(p) && allow(p));
+  const shoes = lockS ? [lockS] : pieces.filter((p) => isShoe(p) && allow(p));
+
+  const availLayers = pieces.filter((p) => isLayer(p) && allow(p));
+  const layers: (Piece | null)[] = lockL
+    ? [lockL]
+    : includeLayerOption
+      ? [null, ...availLayers]
+      : [null];
+
+  const pool: OutfitRec[] = [];
+
+  for (const t of tops) {
+    for (const layer of layers) {
+      if (layer && layer.id === t.id) continue;
+      for (const b of bottoms) {
+        if (!evalTB(t, b).ok) continue;
+        if (layer && !evalLayer(t, layer, b).ok) continue;
+        for (const s of shoes) {
+          if (!evalShoe(t, b, s, layer).ok) continue;
+          const ev = evaluateOutfit(t, b, s, layer);
+          if (!ev.ok) continue;
+
+          let rank = ev.score;
+          if (!t.in_laundry) rank += 4;
+          if (!b.in_laundry) rank += 3;
+          if (layer && !layer.in_laundry) rank += 3;
+          if (t.is_favorite) rank += 5;
+          if (b.is_favorite) rank += 4;
+          if (layer?.is_favorite) rank += 4;
+          if (t.decisao === "Manter") rank += 3;
+          if (b.decisao === "Manter") rank += 3;
+          // Prefer trousers over bermudas as the #1 auto-suggestion for long-sleeve button shirts (bermudas still appear as casual variants)
+          if (!lockB && (t.cat === "Camisa ML" || t.cat === "Camisa social") && !isBermuda(b)) {
+            rank += 6;
+          }
+          // Keep clean layerless slightly ahead as primary default when layer wasn't locked
+          if (!lockL && layer) rank -= 2;
+
+          pool.push({
+            t,
+            layer,
+            b,
+            s,
+            ev,
+            rank,
+            tip: ev.layerTip || ev.notes[0] || "",
+            title: generateOutfitTitle(t, b, layer),
+          });
+        }
+      }
+    }
+  }
+
+  // Fallback if cleanOnly/hideReview yielded 0 results for a tricky locked piece
+  if (pool.length === 0 && (cleanOnly || hideReview)) {
+    return suggestLooksForSelection(
+      pieces,
+      locks,
+      { cleanOnly: false, hideReview: false, includeLayerOption },
+      count
+    );
+  }
+
+  pool.sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0));
+  if (pool.length === 0) return [];
+
+  const picked: OutfitRec[] = [];
+  const keyOf = (r: OutfitRec) => `${r.t.id}|${r.layer?.id || ""}|${r.b.id}|${r.s.id}`;
+  const usedKeys = new Set<string>();
+  const usedTops = new Set<string>();
+  const usedBottoms = new Set<string>();
+  const usedShoes = new Set<string>();
+
+  const takeFirst = (pred: (r: OutfitRec) => boolean): OutfitRec | null => {
+    for (const cand of pool) {
+      if (usedKeys.has(keyOf(cand))) continue;
+      if (pred(cand)) return cand;
+    }
+    return null;
+  };
+
+  for (let i = 0; i < count; i++) {
+    const wantLayerCard = !lockL && includeLayerOption && i === count - 1 && !picked.some((x) => Boolean(x.layer));
+    const wantNoLayerFirst = !lockL && i === 0;
+    const firstForm = picked[0] ? outfitFormalityScore(picked[0]) : null;
+
+    const tiers: Array<(r: OutfitRec) => boolean> = [
+      // Tier 1: Targeted editorial variety
+      (r) => {
+        if (wantNoLayerFirst && r.layer) return false;
+        if (wantLayerCard && !r.layer) return false;
+        if (!wantLayerCard && !lockL && i > 0 && r.layer) return false;
+        if (!lockT && usedTops.has(r.t.id)) return false;
+        if (!lockB && usedBottoms.has(r.b.id)) return false;
+        if (!lockS && usedShoes.has(r.s.id)) return false;
+        if (i === 1 && firstForm !== null && Math.abs(outfitFormalityScore(r) - firstForm) < 0.3) return false;
+        return true;
+      },
+      // Tier 2: Vary at least the most visible unlocked slots (shoe/bottom/top)
+      (r) => {
+        if (wantNoLayerFirst && r.layer) return false;
+        if (wantLayerCard && !r.layer) return false;
+        if (!lockS && usedShoes.has(r.s.id)) return false;
+        if (!lockB && !lockT && usedTops.has(r.t.id) && usedBottoms.has(r.b.id)) return false;
+        if (lockT && !lockB && usedBottoms.has(r.b.id)) return false;
+        if (lockB && !lockT && usedTops.has(r.t.id)) return false;
+        return true;
+      },
+      // Tier 3: Keep layer preference + fresh shoe or fresh top/bottom
+      (r) => {
+        if (wantLayerCard && !r.layer) return false;
+        if (!lockS && usedShoes.has(r.s.id)) return false;
+        return true;
+      },
+      // Tier 4: Any distinct non-duplicate combo
+      () => true,
+    ];
+
+    let chosen: OutfitRec | null = null;
+    for (const pred of tiers) {
+      chosen = takeFirst(pred);
+      if (chosen) break;
+    }
+    if (!chosen) break;
+
+    picked.push(chosen);
+    usedKeys.add(keyOf(chosen));
+    usedTops.add(chosen.t.id);
+    usedBottoms.add(chosen.b.id);
+    usedShoes.add(chosen.s.id);
+  }
+
+  // Assign crisp comparative vibe labels across the picked suggestions
+  const forms = picked.map((r) => outfitFormalityScore(r));
+  const maxF = Math.max(...forms);
+  const minF = Math.min(...forms);
+
+  return picked.map((r, idx) => {
+    const f = forms[idx];
+    let vibeLabel = formalityRegisterLabel(f);
+    if (r.layer && !lockL) {
+      vibeLabel = `c/ ${r.layer.id}`;
+    } else if (maxF - minF >= 0.35) {
+      if (f === maxF) vibeLabel = "Mais arrumado";
+      else if (f === minF) vibeLabel = "Mais casual";
+    } else if (hasHighContrastPair(r.layer || r.t, r.b)) {
+      vibeLabel = "Alto contraste";
+    }
+    return { ...r, vibeLabel };
+  });
+}
+
+export function autoCompleteFromSelection(
+  pieces: Piece[],
+  locks: BuilderSelectionLocks,
+  opts: { cleanOnly?: boolean; hideReview?: boolean } = {}
+): OutfitRec | null {
+  const list = suggestLooksForSelection(
+    pieces,
+    locks,
+    { ...opts, includeLayerOption: Boolean(locks.L) },
+    1
+  );
+  return list[0] || null;
 }

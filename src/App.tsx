@@ -5,8 +5,17 @@ import { AppShell } from "./components/AppShell";
 import { LoginScreen } from "./components/LoginScreen";
 import type { NewPiecePrefill } from "./components/NewPieceModal";
 import type { SaveLookDraft } from "./components/SaveLookModal";
+import type { BuilderInitialRequest } from "./views/BuilderView";
 import { renderEditorialLookCard } from "./lib/cardExport";
-import { countValidCombinations, maxWearsBeforeWash, PERFIL } from "./lib/engine";
+import {
+  countValidCombinations,
+  isBaseTop,
+  isBottom,
+  isLayer,
+  isShoe,
+  maxWearsBeforeWash,
+  PERFIL,
+} from "./lib/engine";
 import {
   executeMutationsWithQueue,
   flushPendingMutations,
@@ -160,7 +169,53 @@ export function App() {
   const [todayAnchorId, setTodayAnchorId] = useState<string | null>(null);
   const [anchorPickerOpen, setAnchorPickerOpen] = useState(false);
   const [saveLookDraft, setSaveLookDraft] = useState<SaveLookDraft | null>(null);
-  const [builderSelection, setBuilderSelection] = useState<SavedFavoriteLook | null>(null);
+  const [builderRequest, setBuilderRequest] = useState<BuilderInitialRequest | null>(null);
+
+  const openBuilderWithPreset = useCallback(
+    (preset: SavedFavoriteLook) => {
+      setBuilderRequest({ preset, nonce: Date.now() });
+      switchTab("montar");
+    },
+    [switchTab]
+  );
+
+  const openBuilderWithPiece = useCallback(
+    (id: string, asLayer = false) => {
+      const p = piecesRef.current.find((x) => x.id === id);
+      if (!p) return;
+      if (isBottom(p)) {
+        setBuilderRequest({ locks: { B: id }, focusSlot: "T", nonce: Date.now() });
+      } else if (isShoe(p)) {
+        setBuilderRequest({ locks: { S: id }, focusSlot: "B", nonce: Date.now() });
+      } else if (asLayer || (isLayer(p) && !isBaseTop(p))) {
+        setBuilderRequest({ locks: { L: id }, focusSlot: "T", nonce: Date.now() });
+      } else {
+        setBuilderRequest({ locks: { T: id }, focusSlot: "B", nonce: Date.now() });
+      }
+      switchTab("montar");
+    },
+    [switchTab]
+  );
+
+  const openBuilderWithPair = useCallback(
+    (idA: string, idB: string) => {
+      const pA = piecesRef.current.find((x) => x.id === idA);
+      const pB = piecesRef.current.find((x) => x.id === idB);
+      const locks: Partial<{ T: string | null; L: string | null; B: string | null; S: string | null }> = {};
+      [pA, pB].filter(Boolean).forEach((p) => {
+        const piece = p as Piece;
+        if (isBottom(piece)) locks.B = piece.id;
+        else if (isShoe(piece)) locks.S = piece.id;
+        else if (isLayer(piece) && !isBaseTop(piece)) locks.L = piece.id;
+        else if (!locks.T) locks.T = piece.id;
+        else if (isLayer(piece)) locks.L = piece.id;
+      });
+      const focusSlot = !locks.B ? "B" : !locks.T ? "T" : !locks.S ? "S" : "L";
+      setBuilderRequest({ locks, focusSlot, nonce: Date.now() });
+      switchTab("montar");
+    },
+    [switchTab]
+  );
   const [cardPreview, setCardPreview] = useState<{
     dataUrl: string;
     filename: string;
@@ -1543,13 +1598,12 @@ export function App() {
                 onMarkWorn={handleMarkWorn}
                 onSaveToLookbook={(draft) => setSaveLookDraft(draft)}
                 onEditInBuilder={(rec) => {
-                  setBuilderSelection({
+                  openBuilderWithPreset({
                     T: rec.t.id,
                     L: rec.layer?.id || null,
                     B: rec.b.id,
                     S: rec.s.id,
                   });
-                  switchTab("montar");
                 }}
                 onOpenCard={openLookCard}
                 onCastToTv={(rec, ctxLabel) =>
@@ -1565,7 +1619,7 @@ export function App() {
                 pieces={pieces}
                 photoUrls={photoUrls}
                 favorites={userState.favorites}
-                initialSelection={builderSelection}
+                initialRequest={builderRequest}
                 onMarkWorn={handleMarkWorn}
                 onSaveToLookbook={(draft) => setSaveLookDraft(draft)}
                 onDeleteFavorite={(idx) => {
@@ -1597,13 +1651,12 @@ export function App() {
                 }}
                 onMarkWorn={handleMarkWorn}
                 onEditInBuilder={(rec) => {
-                  setBuilderSelection({
+                  openBuilderWithPreset({
                     T: rec.t.id,
                     L: rec.layer?.id || null,
                     B: rec.b.id,
                     S: rec.s.id,
                   });
-                  switchTab("montar");
                 }}
                 onOpenCard={openLookCard}
                 onInspectPiece={setInspectId}
@@ -1793,10 +1846,7 @@ export function App() {
                       : "Histórico limpo."
                   );
                 }}
-                onLoadInBuilder={(fav) => {
-                  setBuilderSelection(fav);
-                  switchTab("montar");
-                }}
+                onLoadInBuilder={openBuilderWithPreset}
                 onInspectPiece={setInspectId}
               />
             )}
@@ -1807,6 +1857,7 @@ export function App() {
                 looks={looks}
                 photoUrls={photoUrls}
                 onInspectPiece={setInspectId}
+                onStartBuilderWithPiece={(id) => openBuilderWithPiece(id)}
                 onBatchUpdateDecision={async (ids, decisao: Decision) => {
                   const uid = session.user.id;
                   const prevPieces = piecesRef.current;
@@ -1851,10 +1902,7 @@ export function App() {
                 onOpenSaveLook={(draft) => setSaveLookDraft(draft)}
                 onDeleteLook={handleDeleteLook}
                 onMarkWorn={handleMarkWorn}
-                onLoadInBuilder={(fav) => {
-                  setBuilderSelection(fav);
-                  switchTab("montar");
-                }}
+                onLoadInBuilder={openBuilderWithPreset}
                 onOpenCard={openLookCard}
                 onBatchUploadPhotos={batchUploadPhotosById}
                 onCastLookbookToTv={(lk, title, layerId) => void handleCastLookbookToTv(lk, title, layerId)}
@@ -1911,15 +1959,8 @@ export function App() {
               switchTab("hoje");
               notify(`Montando looks de hoje em volta de ${id}!`);
             }}
-            onUseInBuilder={(id, asLayer) => {
-              const p = pieces.find((x) => x.id === id);
-              if (!p) return;
-              if (/^[PB]/.test(id)) setBuilderSelection({ T: "C17", L: null, B: id, S: "S07" });
-              else if (/^S/.test(id)) setBuilderSelection({ T: "C17", L: null, B: "P04", S: id });
-              else if (asLayer) setBuilderSelection({ T: "C51", L: id, B: "P11", S: "S07" });
-              else setBuilderSelection({ T: id, L: null, B: "P04", S: "S07" });
-              switchTab("montar");
-            }}
+            onUseInBuilder={(id, asLayer) => openBuilderWithPiece(id, Boolean(asLayer))}
+            onPairInBuilder={(idA, idB) => openBuilderWithPair(idA, idB)}
             onNotify={(m) => notify(m)}
           />
         )}

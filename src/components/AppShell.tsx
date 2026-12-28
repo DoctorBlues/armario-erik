@@ -12,6 +12,7 @@ import {
   Moon,
   Plus,
   RefreshCw,
+  Settings,
   ShoppingBag,
   Sun,
   Tag,
@@ -134,12 +135,12 @@ export function AppShell({
   return (
     <div className="min-h-screen flex flex-col">
       {/* Sticky Topbar */}
-      <header className="sticky top-0 z-40 bg-[var(--surface-1)]/95 backdrop-blur-md border-b border-[var(--line)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="flex items-center justify-between gap-3 py-3">
-            <div className="flex items-center gap-3">
-              <div>
-                <div className="flex items-center gap-2 whitespace-nowrap">
+      <header className="sticky top-0 z-40 bg-[var(--surface-1)]/92 backdrop-blur-md border-b border-[var(--line)]">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6">
+          <div className="flex items-center justify-between gap-2 py-2 sm:py-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="min-w-0">
+                <div className="hidden sm:flex items-center gap-2 whitespace-nowrap">
                   <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--accent)]">
                     Pelotas
                   </span>
@@ -155,13 +156,35 @@ export function AppShell({
                     </span>
                   )}
                 </div>
-                <h1 className="font-serif text-lg sm:text-2xl font-semibold leading-none mt-0.5 text-[var(--ink)] whitespace-nowrap">
-                  Armário do Erik
-                </h1>
+                <div className="flex items-center gap-2">
+                  <h1 className="font-serif text-[19px] sm:text-2xl font-semibold leading-none text-[var(--ink)] whitespace-nowrap">
+                    Armário do Erik
+                  </h1>
+                  {/* Mobile-only minimal connection/sync indicator */}
+                  <span className="sm:hidden inline-flex items-center">
+                    {!isOnline ? (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[var(--warn-soft)] text-[var(--warn)] text-[10px] font-bold">
+                        <WifiOff className="w-2.5 h-2.5" />
+                        Offline
+                      </span>
+                    ) : pendingSyncCount > 0 ? (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[var(--warn-soft)] text-[var(--warn)] text-[10px] font-bold tabular-nums">
+                        {pendingSyncCount} pend.
+                      </span>
+                    ) : (
+                      <span
+                        title={offlineCacheStatus.syncing ? "Sincronizando fotos…" : "Conectado na nuvem"}
+                        className={`w-2 h-2 rounded-full ${
+                          offlineCacheStatus.syncing ? "bg-[var(--accent)] animate-pulse" : "bg-[var(--ok)]"
+                        }`}
+                      />
+                    )}
+                  </span>
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <div className="hidden lg:flex items-center gap-2 text-xs text-[var(--ink-2)] bg-[var(--surface-2)] px-3 py-1.5 rounded-full tabular-nums">
                 <span>
                   <strong className="text-[var(--ink)]">{piecesCount}</strong> peças
@@ -178,10 +201,11 @@ export function AppShell({
               <button
                 type="button"
                 onClick={onOpenNewPiece}
-                className="h-9 px-3 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:brightness-110 transition cursor-pointer"
+                aria-label="Adicionar nova peça"
+                className="w-9 h-9 sm:w-auto sm:px-3.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 hover:brightness-110 transition cursor-pointer"
               >
                 <Plus className="w-4 h-4 shrink-0" />
-                <span>Nova peça</span>
+                <span className="hidden sm:inline">Nova peça</span>
               </button>
 
               <button
@@ -196,11 +220,14 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
-                aria-label="Exportar dados e conta"
-                className="h-9 px-3 rounded-full border border-[var(--line)] bg-[var(--surface-1)] text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--surface-2)] transition cursor-pointer"
+                aria-label="Dados, TV e Conta"
+                className="relative w-9 h-9 sm:w-auto sm:px-3 rounded-full border border-[var(--line)] bg-[var(--surface-1)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[var(--surface-2)] transition cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" />
+                <Settings className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                 <span className="hidden sm:inline">Dados &amp; Conta</span>
+                {pendingSyncCount > 0 && (
+                  <span className="sm:hidden absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--warn)] ring-2 ring-[var(--surface-1)]" />
+                )}
               </button>
             </div>
           </div>
@@ -235,14 +262,14 @@ export function AppShell({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-24 md:pb-12">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-3 sm:pt-6 pb-24 md:pb-12">
         {children}
       </main>
 
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Navegação mobile"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--surface-1)]/95 backdrop-blur-md border-t border-[var(--line)] grid grid-cols-6 px-1 pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))]"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--surface-1)]/95 backdrop-blur-md border-t border-[var(--line)] grid grid-cols-6 px-1.5 pt-1.5 pb-[max(8px,env(safe-area-inset-bottom))]"
       >
         {NAV_ITEMS.map(({ key, short, icon: Icon }) => {
           const active = activeTab === key;
@@ -251,16 +278,16 @@ export function AppShell({
               key={key}
               type="button"
               onClick={() => onTabChange(key)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg text-[10px] font-semibold transition cursor-pointer ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold transition cursor-pointer ${
                 active
-                  ? "text-[var(--accent)] bg-[var(--surface-2)]"
+                  ? "text-[var(--accent)] bg-[var(--accent-soft)]"
                   : "text-[var(--ink-2)]"
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span>{short}</span>
+              <Icon className={`w-[18px] h-[18px] ${active ? "stroke-[2.2]" : ""}`} />
+              <span className="leading-none">{short}</span>
               {key === "cesto" && laundryCount > 0 && (
-                <span className="absolute top-0.5 right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--wine)] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute top-0.5 right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--wine)] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
                   {laundryCount}
                 </span>
               )}

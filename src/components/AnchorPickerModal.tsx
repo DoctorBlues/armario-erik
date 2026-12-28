@@ -51,7 +51,7 @@ export function AnchorPickerModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="studio-card w-full max-w-2xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-2xl overflow-hidden"
+        className="studio-card w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-2xl overflow-hidden pb-[max(12px,env(safe-area-inset-bottom))]"
       >
         <div className="p-4 sm:p-5 border-b border-[var(--line)] space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -79,7 +79,7 @@ export function AnchorPickerModal({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Buscar por ID (C44, P04, S07), cor ou nome…"
-                className="w-full h-9 pl-9 pr-3 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-xs sm:text-sm"
+                className="w-full h-10 pl-9 pr-3 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-base sm:text-sm focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
             {selectedId && (

@@ -4,6 +4,7 @@ import {
   BookmarkPlus,
   Check,
   ChevronDown,
+  ChevronUp,
   CloudRain,
   Coffee,
   Image as ImageIcon,
@@ -19,10 +20,9 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { PieceTile } from "../components/PieceTile";
+import { LookFlatLay, type FlatLaySlotKey } from "../components/LookFlatLay";
 import type { SaveLookDraft } from "../components/SaveLookModal";
 import {
-  CONTEXT_HINTS,
   CONTEXT_LABELS,
   type ContextKey,
   type ForecastDay,
@@ -56,13 +56,13 @@ interface TodayViewProps {
   onNotify: (msg: string) => void;
 }
 
-const CTX_ITEMS: { key: ContextKey; label: string; icon: typeof Stethoscope }[] = [
-  { key: "consultorio", label: "Consultório", icon: Stethoscope },
-  { key: "uti", label: "Plantão / Hospital", icon: Activity },
-  { key: "video", label: "Vídeo", icon: Video },
-  { key: "dia", label: "Dia a dia", icon: Coffee },
-  { key: "noite", label: "Noite", icon: Moon },
-  { key: "fimdesemana", label: "Fim de semana", icon: Trophy },
+const CTX_ITEMS: { key: ContextKey; label: string; short: string; icon: typeof Stethoscope }[] = [
+  { key: "consultorio", label: "Consultório", short: "Consultório", icon: Stethoscope },
+  { key: "uti", label: "Plantão / Hospital", short: "Plantão", icon: Activity },
+  { key: "video", label: "Vídeo", short: "Vídeo", icon: Video },
+  { key: "dia", label: "Dia a dia", short: "Dia a dia", icon: Coffee },
+  { key: "noite", label: "Noite", short: "Noite", icon: Moon },
+  { key: "fimdesemana", label: "Fim de semana", short: "Fds", icon: Trophy },
 ];
 
 export function TodayView({
@@ -96,6 +96,7 @@ export function TodayView({
   const [popover, setPopover] = useState<"weather" | "filters" | null>(null);
   const [recs, setRecs] = useState<OutfitRec[]>([]);
   const [relaxedNotice, setRelaxedNotice] = useState<string | null>(null);
+  const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({});
 
   const anchorPiece = anchorId ? pieces.find((p) => p.id === anchorId) || null : null;
 
@@ -107,12 +108,14 @@ export function TodayView({
     );
     setRecs(res.recs);
     setRelaxedNotice(res.relaxedNotice);
+    setExpandedCards({});
   }, [pieces, ctx, weather, rain, jaleco, cleanOnly, hideReview, recentIds, seed, anchorId]);
 
-  function handleQuickSwap(recIdx: number, slot: "t" | "layer" | "b" | "s") {
+  function handleQuickSwap(recIdx: number, slot: FlatLaySlotKey) {
     const cur = recs[recIdx];
     if (!cur) return;
-    const next = quickSwapPiece(pieces, cur, slot, {
+    const engineSlot = slot === "T" ? "t" : slot === "L" ? "layer" : slot === "B" ? "b" : "s";
+    const next = quickSwapPiece(pieces, cur, engineSlot, {
       ctx,
       weather,
       rain,
@@ -134,98 +137,75 @@ export function TodayView({
     todayForecast &&
     todayForecast.max - todayForecast.min >= 8 &&
     weather === "calor";
+  const hasCustomFilter = !cleanOnly || !hideReview;
 
   return (
-    <div className="space-y-4">
-      {/* Compact Studio Control Toolbar (keeps outfits above the fold!) */}
-      <div className="studio-card p-3 sm:p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between gap-2.5">
-          {/* Context Horizontal Rail */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-1 py-0.5">
-            {CTX_ITEMS.map(({ key, label, icon: Icon }) => {
-              const active = ctx === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => {
-                    setCtx(key);
-                    setSeed(0);
-                  }}
-                  className={`flex-none h-9 px-3 rounded-full text-xs sm:text-[13px] font-semibold inline-flex items-center gap-1.5 border transition cursor-pointer ${
-                    active
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
-                      : "bg-[var(--surface-2)]/70 border-transparent text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--surface-2)]"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setSeed((s) => s + 1)}
-            className="flex-none h-9 px-3.5 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-xs sm:text-[13px] font-semibold inline-flex items-center gap-1.5 hover:brightness-110 transition cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Novas opções</span>
-            <span className="sm:hidden">Sortear</span>
-          </button>
+    <div className="space-y-3.5">
+      {/* Ultra-Clean Mobile-First Control Bar (keeps full flat-lay above the fold!) */}
+      <div className="space-y-2 relative">
+        {/* Row 1: Horizontal Context Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 -mx-3.5 px-3.5 sm:mx-0 sm:px-0">
+          {CTX_ITEMS.map(({ key, label, short, icon: Icon }) => {
+            const active = ctx === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setCtx(key);
+                  setSeed(0);
+                }}
+                className={`flex-none h-9 px-3 rounded-full text-xs sm:text-[13px] font-semibold inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                  active
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)] shadow-xs"
+                    : "bg-[var(--surface-1)] border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)]"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">{short}</span>
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Inline Weather Pill + Filters Pill + Context Hint */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--line)] relative">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Row 2: Compact Single-Line Utility Strip */}
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 py-0.5">
             <button
               type="button"
               onClick={() => setPopover((p) => (p === "weather" ? null : "weather"))}
-              className="h-8 px-3 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
+              className="flex-none h-8 px-2.5 rounded-full bg-[var(--surface-1)] border border-[var(--line)] hover:bg-[var(--surface-2)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer tabular-nums"
             >
-              <Thermometer className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <Thermometer className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
               <span>
-                {liveTemp} · {weatherLabel}
-                {rain ? " · Chuva" : ""}
+                {liveTemp.replace("°C", "°")} · {weatherLabel}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-60" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPopover((p) => (p === "filters" ? null : "filters"))}
-              className="h-8 px-3 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>
-                {cleanOnly ? "Só limpas" : "Todas"} · {hideReview ? "Sem revisão" : "Com revisão"}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+              {rain && <CloudRain className="w-3 h-3 text-[var(--accent)]" />}
+              <ChevronDown className="w-3 h-3 opacity-50" />
             </button>
 
             <button
               type="button"
               onClick={onOpenAnchorPicker}
-              className={`h-8 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border transition ${
+              className={`flex-none h-8 px-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer border transition ${
                 anchorPiece
                   ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
-                  : "bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border-transparent text-[var(--ink)]"
+                  : "bg-[var(--surface-1)] border-[var(--line)] hover:bg-[var(--surface-2)] text-[var(--ink)]"
               }`}
             >
-              <Pin className="w-3.5 h-3.5" />
-              <span>{anchorPiece ? `Peça fixa: ${anchorPiece.id}` : "Usar peça específica"}</span>
+              <Pin className="w-3 h-3 shrink-0" />
+              <span>{anchorPiece ? anchorPiece.id : "Por peça"}</span>
             </button>
 
             {anchorPiece && (
               <button
                 type="button"
                 onClick={() => onChangeAnchor(null)}
-                title="Soltar peça fixa"
-                className="h-8 px-2.5 rounded-full bg-[var(--bad-soft)] text-[var(--bad)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                aria-label="Soltar peça fixa"
+                className="flex-none w-8 h-8 rounded-full bg-[var(--bad-soft)] text-[var(--bad)] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Soltar</span>
               </button>
             )}
 
@@ -233,158 +213,174 @@ export function TodayView({
               <button
                 type="button"
                 onClick={() => setJaleco((j) => !j)}
-                className={`h-8 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer border ${
+                className={`flex-none h-8 px-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer border ${
                   jaleco
                     ? "bg-[var(--accent-soft)] border-[var(--accent)]/30 text-[var(--accent)]"
-                    : "bg-[var(--surface-2)] border-transparent text-[var(--ink-2)]"
+                    : "bg-[var(--surface-1)] border-[var(--line)] text-[var(--ink-2)]"
                 }`}
               >
-                <Video className="w-3.5 h-3.5" />
-                <span>{jaleco ? "Com Jaleco Branco" : "Sem Jaleco"}</span>
+                <span>{jaleco ? "c/ Jaleco" : "s/ Jaleco"}</span>
               </button>
             )}
           </div>
 
-          <span className="hidden lg:inline text-xs text-[var(--ink-2)]">
-            {CONTEXT_HINTS[ctx]}
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPopover((p) => (p === "filters" ? null : "filters"))}
+              aria-label="Filtros de sugestão"
+              className={`w-8 h-8 sm:w-auto sm:px-2.5 rounded-full border text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                hasCustomFilter
+                  ? "bg-[var(--accent-soft)] border-[var(--accent)]/30 text-[var(--accent)]"
+                  : "bg-[var(--surface-1)] border-[var(--line)] text-[var(--ink-2)]"
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Filtros</span>
+            </button>
 
-          {/* Weather Popover */}
-          {popover === "weather" && (
-            <div className="absolute left-0 top-11 z-30 studio-card p-4 w-80 shadow-[var(--shadow-float)] space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
-                    Pelotas, RS
-                  </p>
-                  <p className="text-xs text-[var(--ink-2)]">{liveSummary}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onRefreshWeather}
-                  className="text-xs font-semibold text-[var(--accent)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  Atualizar
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(["calor", "ameno", "frio"] as WeatherBand[]).map((w) => (
-                  <button
-                    key={w}
-                    type="button"
-                    onClick={() => {
-                      onChangeWeather(w);
-                      setPopover(null);
-                    }}
-                    className={`h-9 rounded-xl text-xs font-semibold capitalize cursor-pointer ${
-                      weather === w
-                        ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                        : "bg-[var(--surface-2)] text-[var(--ink)]"
-                    }`}
-                  >
-                    {w}
-                  </button>
-                ))}
+            <button
+              type="button"
+              onClick={() => setSeed((s) => s + 1)}
+              className="h-8 px-3 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:brightness-110 transition cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Sortear</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Weather Popover */}
+        {popover === "weather" && (
+          <div className="absolute left-0 top-[82px] z-30 studio-card p-4 w-[min(320px,calc(100vw-28px))] shadow-[var(--shadow-float)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                  Pelotas, RS
+                </p>
+                <p className="text-xs text-[var(--ink-2)] truncate">{liveSummary}</p>
               </div>
               <button
                 type="button"
-                onClick={onToggleRain}
-                className={`w-full h-9 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                  rain
-                    ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                    : "bg-[var(--surface-2)] text-[var(--ink)]"
-                }`}
+                onClick={onRefreshWeather}
+                className="text-xs font-semibold text-[var(--accent)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
               >
-                <CloudRain className="w-3.5 h-3.5" />
-                <span>{rain ? "Chuva ativa (evitar camurça)" : "Marcar dia de chuva"}</span>
+                <RefreshCw className="w-3 h-3" />
+                Atualizar
               </button>
             </div>
-          )}
-
-          {/* Filters Popover */}
-          {popover === "filters" && (
-            <div className="absolute left-0 sm:left-40 top-11 z-30 studio-card p-4 w-72 shadow-[var(--shadow-float)] space-y-2.5 text-xs">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-2)]">
-                Filtros de recomendação
-              </p>
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={cleanOnly}
-                  onChange={(e) => setCleanOnly(e.target.checked)}
-                  className="w-4 h-4 accent-[var(--accent)]"
-                />
-                <span>Só peças limpas (fora do cesto)</span>
-              </label>
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={hideReview}
-                  onChange={(e) => setHideReview(e.target.checked)}
-                  className="w-4 h-4 accent-[var(--accent)]"
-                />
-                <span>Ocultar peças em Revisão / Doar</span>
-              </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(["calor", "ameno", "frio"] as WeatherBand[]).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => {
+                    onChangeWeather(w);
+                    setPopover(null);
+                  }}
+                  className={`h-9 rounded-xl text-xs font-semibold capitalize cursor-pointer ${
+                    weather === w
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      : "bg-[var(--surface-2)] text-[var(--ink)]"
+                  }`}
+                >
+                  {w}
+                </button>
+              ))}
             </div>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={onToggleRain}
+              className={`w-full h-9 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                rain
+                  ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                  : "bg-[var(--surface-2)] text-[var(--ink)]"
+              }`}
+            >
+              <CloudRain className="w-3.5 h-3.5" />
+              <span>{rain ? "Chuva ativa (sem camurça)" : "Marcar dia de chuva"}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Filters Popover */}
+        {popover === "filters" && (
+          <div className="absolute right-0 sm:left-40 top-[82px] z-30 studio-card p-4 w-72 shadow-[var(--shadow-float)] space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-2)]">
+                Filtros das sugestões
+              </p>
+              <button
+                type="button"
+                onClick={() => setPopover(null)}
+                aria-label="Fechar filtros"
+                className="w-6 h-6 rounded-full hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <label className="flex items-center gap-2.5 cursor-pointer py-0.5">
+              <input
+                type="checkbox"
+                checked={cleanOnly}
+                onChange={(e) => setCleanOnly(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+              <span>Só peças limpas (fora do cesto)</span>
+            </label>
+            <label className="flex items-center gap-2.5 cursor-pointer py-0.5">
+              <input
+                type="checkbox"
+                checked={hideReview}
+                onChange={(e) => setHideReview(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+              <span>Ocultar peças em Revisão / Doar</span>
+            </label>
+          </div>
+        )}
       </div>
 
-      {/* Anchor Piece Notice */}
+      {/* Compact Anchor Notice */}
       {anchorPiece && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/20 text-xs">
-          <div className="flex items-center gap-2.5">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/20 text-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
             {photoUrls[anchorPiece.id] && (
               <img
                 src={photoUrls[anchorPiece.id]}
                 alt={anchorPiece.id}
-                className="w-7 h-9 rounded-md object-contain bg-[var(--surface-1)] p-0.5 shrink-0"
+                className="w-8 h-10 rounded-lg object-contain bg-[var(--surface-1)] p-0.5 shrink-0"
               />
             )}
-            <div>
-              <p className="font-semibold text-[var(--ink)]">
-                Montando looks em volta de <span className="font-mono text-[var(--accent)]">{anchorPiece.id}</span> · {anchorPiece.name}
-                {anchorPiece.in_laundry && (
-                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[var(--bad)] text-white text-[10px]">
-                    No cesto
-                  </span>
-                )}
+            <div className="min-w-0">
+              <p className="font-semibold text-[var(--ink)] truncate">
+                Looks com <span className="font-mono text-[var(--accent)]">{anchorPiece.id}</span> · {anchorPiece.name}
               </p>
-              {relaxedNotice && <p className="text-[var(--ink-2)] mt-0.5">{relaxedNotice}</p>}
+              {relaxedNotice && <p className="text-[11px] text-[var(--ink-2)] line-clamp-1">{relaxedNotice}</p>}
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onOpenAnchorPicker}
-              className="h-7 px-2.5 rounded-lg bg-[var(--surface-1)] text-[var(--ink)] font-semibold cursor-pointer"
-            >
-              Trocar peça
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeAnchor(null)}
-              className="h-7 px-2.5 rounded-lg bg-[var(--surface-1)] text-[var(--ink-2)] font-semibold cursor-pointer"
-            >
-              Limpar
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onOpenAnchorPicker}
+            className="h-7 px-2.5 rounded-full bg-[var(--surface-1)] text-[var(--ink)] font-semibold shrink-0 cursor-pointer"
+          >
+            Trocar
+          </button>
         </div>
       )}
 
       {/* Thermal Amplitude Notice */}
       {showAmplitude && todayForecast && (
-        <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[var(--warn-soft)] text-[var(--warn)] text-xs font-medium">
-          <span>
-            Amplitude térmica em Pelotas hoje ({todayForecast.min}°C → {todayForecast.max}°C): considere levar 2ª camada removível.
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--warn-soft)] text-[var(--warn)] text-xs font-medium">
+          <span className="truncate">
+            Pelotas {todayForecast.min}°→{todayForecast.max}°: vale levar 2ª camada.
           </span>
           <button
             type="button"
             onClick={() => onChangeWeather("ameno")}
-            className="px-3 py-1 rounded-full bg-[var(--surface-1)] text-[var(--ink)] font-semibold shrink-0 cursor-pointer"
+            className="px-2.5 py-1 rounded-full bg-[var(--surface-1)] text-[var(--ink)] font-semibold shrink-0 cursor-pointer"
           >
-            Ver c/ 2ª camada
+            c/ camada
           </button>
         </div>
       )}
@@ -402,24 +398,21 @@ export function TodayView({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {recs.map((r, idx) => {
-            const tiles: { label: string; slot: "t" | "layer" | "b" | "s"; piece: Piece }[] = [
-              { label: "Base", slot: "t", piece: r.t },
-              ...(r.layer ? [{ label: "2ª Camada", slot: "layer" as const, piece: r.layer }] : []),
-              { label: "Baixo", slot: "b", piece: r.b },
-              { label: "Calçado", slot: "s", piece: r.s },
-            ];
+            const expanded = Boolean(expandedCards[idx]);
+            const shortBelt = r.ev.belt.id
+              ? `Cinto ${r.ev.belt.id}`
+              : r.ev.belt.label.split("(")[0].trim();
+
             return (
-              <article key={`${r.t.id}-${r.b.id}-${r.s.id}-${idx}`} className="studio-card p-4 flex flex-col gap-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--accent)]">
-                      {CONTEXT_LABELS[ctx]} · {weatherLabel}
-                      {rain ? " · Chuva" : ""}
-                    </p>
-                    <h2 className="font-serif text-lg font-semibold leading-snug text-[var(--ink)] mt-0.5">
-                      {r.title}
-                    </h2>
-                  </div>
+              <article
+                key={`${r.t.id}-${r.b.id}-${r.s.id}-${idx}`}
+                className="studio-card p-3 sm:p-4 flex flex-col gap-3"
+              >
+                {/* Minimal Editorial Card Header */}
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <h2 className="font-serif text-[18px] sm:text-lg font-semibold leading-snug text-[var(--ink)] truncate">
+                    {r.title}
+                  </h2>
                   <span
                     className={`px-2 py-0.5 rounded-full text-xs font-bold tabular-nums shrink-0 ${
                       r.ev.score >= 85
@@ -427,66 +420,86 @@ export function TodayView({
                         : "bg-[var(--surface-2)] text-[var(--ink-2)]"
                     }`}
                   >
-                    {r.ev.score}/100
+                    {r.ev.score}
                   </span>
                 </div>
 
-                {/* Balanced 3-up or 2x2 compact grid */}
-                <div
-                  className={`grid gap-2 ${
-                    tiles.length === 4 ? "grid-cols-2 sm:grid-cols-4 md:grid-cols-2" : "grid-cols-3"
-                  }`}
-                >
-                  {tiles.map((tile) => (
-                    <PieceTile
-                      key={tile.slot}
-                      piece={tile.piece}
-                      photoUrl={photoUrls[tile.piece.id]}
-                      slotLabel={tile.piece.id === anchorId ? `${tile.label} · Fixa` : tile.label}
-                      onInspect={onInspectPiece}
-                      onQuickSwap={tile.piece.id === anchorId ? undefined : () => handleQuickSwap(idx, tile.slot)}
-                    />
-                  ))}
-                </div>
+                {/* Spacious Unobstructed Studio Flat-Lay Composition */}
+                <LookFlatLay
+                  t={r.t}
+                  layer={r.layer}
+                  b={r.b}
+                  s={r.s}
+                  photoUrls={photoUrls}
+                  anchorId={anchorId}
+                  onSlotClick={(_slot, piece) => {
+                    if (piece) onInspectPiece(piece.id);
+                  }}
+                  onQuickSwap={(slot) => handleQuickSwap(idx, slot)}
+                />
 
-                <div className="rounded-xl bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink)] space-y-1">
-                  <p>
-                    <strong className="text-[var(--accent)]">Cinto:</strong> {r.ev.belt.label}
-                  </p>
-                  {r.tip && <p className="text-[var(--ink-2)]">{r.tip}</p>}
-                </div>
-
-                <div className="flex items-center gap-2 mt-auto pt-1">
-                  <button
-                    type="button"
-                    onClick={() => onMarkWorn(r, CONTEXT_LABELS[ctx])}
-                    className="flex-1 h-9 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:brightness-110 transition cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Vou usar hoje</span>
-                  </button>
+                {/* Quiet Progressive-Disclosure Summary Line */}
+                <div className="px-0.5">
                   <button
                     type="button"
                     onClick={() =>
-                      onOpenCard(
-                        r,
-                        `${weatherLabel}${rain ? " · Chuva" : ""} — ${r.t.id} + ${r.layer ? r.layer.id + " + " : ""}${r.b.id} + ${r.s.id}`,
-                        `GUARDA-ROUPA / ${CONTEXT_LABELS[ctx]}`
-                      )
+                      setExpandedCards((prev) => ({ ...prev, [idx]: !prev[idx] }))
                     }
-                    className="h-9 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="w-full flex items-center justify-between gap-2 text-xs text-[var(--ink-2)] hover:text-[var(--ink)] py-0.5 cursor-pointer"
                   >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    <span>Card</span>
+                    <span className="truncate">
+                      <span className="font-medium text-[var(--ink)]">{shortBelt}</span>
+                      <span className="mx-1.5 opacity-40">·</span>
+                      <span className="font-mono text-[11px]">
+                        {[r.t.id, r.layer?.id, r.b.id, r.s.id].filter(Boolean).join(" + ")}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--accent)] shrink-0">
+                      <span>{expanded ? "Menos" : "Detalhes"}</span>
+                      {expanded ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </span>
+                  </button>
+
+                  {expanded && (
+                    <div className="mt-2 rounded-xl bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink)] space-y-1">
+                      <p>
+                        <strong className="text-[var(--accent)]">Cinto:</strong> {r.ev.belt.label}
+                      </p>
+                      {r.tip && <p className="text-[var(--ink-2)]">{r.tip}</p>}
+                    </div>
+                  )}
+                </div>
+
+                {/* Clean Touch-Friendly Action Row */}
+                <div className="flex items-center gap-1.5 mt-auto">
+                  <button
+                    type="button"
+                    onClick={() => onMarkWorn(r, CONTEXT_LABELS[ctx])}
+                    className="flex-1 h-10 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 hover:brightness-110 transition cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Usar hoje</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEditInBuilder(r)}
+                    className="h-10 px-3 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer text-[var(--ink)]"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>Montar</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onCastToTv(r, CONTEXT_LABELS[ctx])}
                     title="Mostrar na TV Samsung"
                     aria-label="Mostrar look na TV Samsung"
-                    className="h-9 px-2.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center justify-center cursor-pointer text-[var(--accent)]"
+                    className="w-10 h-10 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] inline-flex items-center justify-center cursor-pointer text-[var(--accent)] shrink-0"
                   >
-                    <Tv className="w-3.5 h-3.5" />
+                    <Tv className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
@@ -503,18 +516,24 @@ export function TodayView({
                     }
                     title="Salvar no Lookbook"
                     aria-label="Salvar no Lookbook"
-                    className="h-9 px-2.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold inline-flex items-center justify-center cursor-pointer text-[var(--ink)]"
+                    className="w-10 h-10 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] inline-flex items-center justify-center cursor-pointer text-[var(--ink)] shrink-0"
                   >
-                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <BookmarkPlus className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => onEditInBuilder(r)}
-                    title="Abrir no Montador"
-                    aria-label="Abrir no Montador"
-                    className="h-9 px-2.5 rounded-xl hover:bg-[var(--surface-2)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer text-[var(--ink-2)]"
+                    onClick={() =>
+                      onOpenCard(
+                        r,
+                        `${weatherLabel}${rain ? " · Chuva" : ""} — ${r.t.id} + ${r.layer ? r.layer.id + " + " : ""}${r.b.id} + ${r.s.id}`,
+                        `GUARDA-ROUPA / ${CONTEXT_LABELS[ctx]}`
+                      )
+                    }
+                    title="Exportar card editorial"
+                    aria-label="Exportar card editorial"
+                    className="w-10 h-10 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] inline-flex items-center justify-center cursor-pointer text-[var(--ink-2)] shrink-0"
                   >
-                    <Layers className="w-3.5 h-3.5" />
+                    <ImageIcon className="w-4 h-4" />
                   </button>
                 </div>
               </article>

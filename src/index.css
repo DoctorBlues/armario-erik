@@ -99,6 +99,10 @@ body {
   background: radial-gradient(circle at 50% 44%, var(--surface-1) 0%, var(--surface-2) 100%);
 }
 
+:root[data-theme="dark"] .studio-mat {
+  background: radial-gradient(circle at 50% 42%, #2c322c 0%, #1d211d 100%);
+}
+
 .cutout-img {
   filter: drop-shadow(0 6px 10px rgba(23, 26, 22, 0.11));
 }
